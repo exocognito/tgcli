@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # tgcli installer
-# Usage: curl -fsSL https://raw.githubusercontent.com/dgrr/tgcli/main/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/exocognito/tgcli/main/install.sh | bash
 
-REPO="dgrr/tgcli"
+REPO="exocognito/tgcli"
 BINARY="tgcli"
 INSTALL_DIR="${INSTALL_DIR:-}"
 
@@ -46,18 +46,9 @@ get_install_dir() {
 
 # Install via Homebrew on macOS
 install_with_brew() {
-    echo "Installing via Homebrew..."
-    
-    if ! command -v brew &>/dev/null; then
-        echo "Homebrew not found. Installing Homebrew first..."
-        /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-    fi
-    
-    brew tap dgrr/tgcli 2>/dev/null || true
-    brew install tgcli
-    
-    echo ""
-    echo "✓ Installed ${BINARY} via Homebrew"
+    echo "Homebrew installation is not published for the exocognito fork." >&2
+    echo "Set NO_BREW=1 to install a fork release binary once one is available." >&2
+    exit 1
 }
 
 # Install via direct binary download
