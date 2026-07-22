@@ -44,6 +44,25 @@ pub struct DaemonArgs {
     /// Output updates as JSONL stream to stdout
     #[arg(long, default_value_t = false)]
     pub stream: bool,
+
+    /// Seed the realtime update stream from saved session state so new
+    /// messages are actively fetched via updates.getDifference. This is
+    /// independent of --no-backfill (which controls the heavy background
+    /// sync task). Without it, grammers starts from a pristine, empty
+    /// message box and only waits for pushed updates, which for a freshly
+    /// authorized user session may never arrive.
+    #[arg(long, default_value_t = true)]
+    pub catch_up: bool,
+
+    /// Interval (seconds) for a lightweight incremental poll that catches
+    /// messages the realtime update stream can miss. This notably covers
+    /// supergroup/channel messages: grammers' update stream starts with an
+    /// empty peer-auth cache and cannot call getChannelDifference (missing
+    /// access hash), so channel pushes are dropped. The poll reuses the
+    /// daemon's existing connection (no second login) and emits any new
+    /// messages on the same JSONL stream. Set to 0 to disable.
+    #[arg(long, default_value_t = 15)]
+    pub poll_interval: u64,
 }
 
 /// Extract chat_id from a Peer
@@ -74,6 +93,20 @@ fn extract_topic_from_message(msg: &tl::enums::Message) -> Option<i32> {
         }
     }
     None
+}
+
+/// Determine chat kind from a bare PeerId (used when the message peer-map is
+/// empty, e.g. for pushed realtime updates). Note: Telegram supergroups are
+/// channels under the hood, so a `Channel` PeerId is reported as "channel"
+/// here; the richer `chat_kind_from_peer` distinguishes megagroups when a full
+/// peer is available.
+fn chat_kind_from_peer_id(pid: grammers_session::defs::PeerId) -> &'static str {
+    use grammers_session::defs::PeerKind;
+    match pid.kind() {
+        PeerKind::User | PeerKind::UserSelf => "user",
+        PeerKind::Chat => "group",
+        PeerKind::Channel => "channel",
+    }
 }
 
 /// Determine chat kind from peer
@@ -164,12 +197,15 @@ pub async fn run(cli: &Cli, args: &DaemonArgs) -> Result<()> {
         }
     }
 
-    // Start the update stream - this subscribes to updates immediately
-    // catch_up: true means it will also fetch any missed updates since last session
+    // Start the update stream - this subscribes to updates immediately.
+    // catch_up seeds the message box from saved session state so new messages
+    // are actively fetched via updates.getDifference. It is decoupled from
+    // --no-backfill (the heavy background sync task) on purpose: realtime
+    // delivery must not depend on running a second, lock-conflicting sync.
     let mut update_stream = app.tg.client.stream_updates(
         updates_rx,
         UpdatesConfiguration {
-            catch_up: !args.no_backfill, // Catch up on missed updates if backfill enabled
+            catch_up: args.catch_up,
             ..Default::default()
         },
     );
@@ -253,6 +289,20 @@ pub async fn run(cli: &Cli, args: &DaemonArgs) -> Result<()> {
         eprintln!("Daemon ready. Press Ctrl+C to stop.");
     }
 
+    // Lightweight incremental poll to backstop the realtime update stream.
+    // Reuses this same connection/session (no second login). Primarily covers
+    // supergroup/channel messages that the update stream drops due to an empty
+    // peer-auth cache (see --poll-interval docs). A far-future first tick when
+    // disabled keeps the select arm valid without ever firing.
+    let mut poll_interval = if args.poll_interval > 0 {
+        tokio::time::interval(std::time::Duration::from_secs(args.poll_interval))
+    } else {
+        tokio::time::interval(std::time::Duration::from_secs(365 * 24 * 3600))
+    };
+    // The first tick fires immediately; consume it so we don't poll before the
+    // stream has settled.
+    poll_interval.tick().await;
+
     // Main update loop
     loop {
         tokio::select! {
@@ -262,6 +312,33 @@ pub async fn run(cli: &Cli, args: &DaemonArgs) -> Result<()> {
                 }
                 break;
             }
+            _ = poll_interval.tick(), if args.poll_interval > 0 => {
+                // Incremental, quiet poll. Emits new messages as JSONL when
+                // streaming is enabled; incremental checkpoints prevent
+                // re-emitting messages the realtime stream already delivered.
+                let opts = crate::app::sync::SyncOptions {
+                    output: if args.stream {
+                        crate::app::sync::OutputMode::Stream
+                    } else {
+                        crate::app::sync::OutputMode::None
+                    },
+                    mark_read: false,
+                    download_media: args.download_media,
+                    ignore_chat_ids: args.ignore_chat_ids.clone(),
+                    ignore_channels: args.ignore_channels,
+                    show_progress: false,
+                    incremental: true,
+                    messages_per_chat: 50,
+                    concurrency: 4,
+                    chat_filter: None,
+                    prune_after: None,
+                    skip_archived: false,
+                    archived_only: false,
+                };
+                if let Err(e) = app.sync_msgs(opts).await {
+                    log::warn!("daemon poll sync failed: {}", e);
+                }
+            }
             update_result = update_stream.next() => {
                 match update_result {
                     Ok(update) => {
@@ -269,17 +346,19 @@ pub async fn run(cli: &Cli, args: &DaemonArgs) -> Result<()> {
 
                         match update {
                             Update::NewMessage(msg) => {
-                                // Get the peer (chat) from the message
-                                let peer = match msg.peer() {
-                                    Ok(p) => p.clone(),
-                                    Err(_) => {
-                                        log::warn!("Could not resolve peer for message {}", msg.id());
-                                        continue;
+                                // Resolve the peer (chat). For pushed realtime updates the
+                                // per-message peer map is often empty, so `msg.peer()` fails.
+                                // Fall back to `msg.peer_id()` (read straight from the raw
+                                // message) so we still stream the message instead of silently
+                                // dropping it; chat metadata is then best-effort.
+                                let peer_opt: Option<Peer> = msg.peer().ok().cloned();
+                                let (chat_id, chat_kind) = match &peer_opt {
+                                    Some(p) => (extract_chat_id_from_peer(p), chat_kind_from_peer(p)),
+                                    None => {
+                                        let pid = msg.peer_id();
+                                        (pid.bare_id(), chat_kind_from_peer_id(pid))
                                     }
                                 };
-
-                                let chat_id = extract_chat_id_from_peer(&peer);
-                                let chat_kind = chat_kind_from_peer(&peer);
 
                                 // Check ignore filters
                                 if ignore_set.contains(&chat_id) {
@@ -334,34 +413,37 @@ pub async fn run(cli: &Cli, args: &DaemonArgs) -> Result<()> {
                                     messages_stored.fetch_add(1, Ordering::Relaxed);
                                 }
 
-                                // Update chat metadata
-                                let chat_name = chat_name_from_peer(&peer);
-                                let username = username_from_peer(&peer);
-                                let is_forum = is_forum_peer(&peer);
-                                let access_hash = access_hash_from_peer(&peer);
+                                // Update chat metadata (best-effort; only when we have a
+                                // full peer from the message peer-map).
+                                if let Some(peer) = &peer_opt {
+                                    let chat_name = chat_name_from_peer(peer);
+                                    let username = username_from_peer(peer);
+                                    let is_forum = is_forum_peer(peer);
+                                    let access_hash = access_hash_from_peer(peer);
 
-                                // Check existing chat's archived status, default to false for new chats
-                                let archived = app
-                                    .get_store()
-                                    .await?
-                                    .get_chat(chat_id)
-                                    .await
-                                    .ok()
-                                    .flatten()
-                                    .map(|c| c.archived)
-                                    .unwrap_or(false);
+                                    // Check existing chat's archived status, default to false for new chats
+                                    let archived = app
+                                        .get_store()
+                                        .await?
+                                        .get_chat(chat_id)
+                                        .await
+                                        .ok()
+                                        .flatten()
+                                        .map(|c| c.archived)
+                                        .unwrap_or(false);
 
-                                if let Err(e) = app.get_store().await?.upsert_chat(
-                                    chat_id,
-                                    chat_kind,
-                                    &chat_name,
-                                    username.as_deref(),
-                                    Some(ts),
-                                    is_forum,
-                                    access_hash,
-                                    archived,
-                                ).await {
-                                    log::error!("Failed to update chat metadata: {}", e);
+                                    if let Err(e) = app.get_store().await?.upsert_chat(
+                                        chat_id,
+                                        chat_kind,
+                                        &chat_name,
+                                        username.as_deref(),
+                                        Some(ts),
+                                        is_forum,
+                                        access_hash,
+                                        archived,
+                                    ).await {
+                                        log::error!("Failed to update chat metadata: {}", e);
+                                    }
                                 }
 
                                 // Update last sync message ID
