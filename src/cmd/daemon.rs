@@ -6,15 +6,16 @@
 //! 3. Optionally runs background incremental sync to catch up on missed messages
 
 use crate::app::App;
+use crate::eventlog::{self, EventLog};
 use crate::shutdown;
 use crate::store::UpsertMessageParams;
 use crate::Cli;
 use anyhow::{Context, Result};
-use chrono::Utc;
 use clap::Args;
 use grammers_client::types::Peer;
 use grammers_client::{Update, UpdatesConfiguration};
 use grammers_tl_types as tl;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -169,8 +170,34 @@ fn access_hash_from_peer(peer: &Peer) -> Option<i64> {
     }
 }
 
+/// Append an envelope to the event log; mirror it on stdout when streaming.
+fn emit(log: &EventLog, stream: bool, fields: serde_json::Map<String, Value>) {
+    match log.append(fields) {
+        Ok(event) => {
+            if stream {
+                use std::io::Write;
+                println!("{}", serde_json::to_string(&event).unwrap_or_default());
+                let _ = std::io::stdout().flush();
+            }
+        }
+        Err(e) => log::error!("Failed to append event: {:#}", e),
+    }
+}
+
+fn reaction_emoji(r: &tl::enums::Reaction) -> Option<String> {
+    match r {
+        tl::enums::Reaction::Emoji(e) => Some(e.emoticon.clone()),
+        tl::enums::Reaction::CustomEmoji(c) => Some(format!("custom:{}", c.document_id)),
+        _ => None,
+    }
+}
+
 pub async fn run(cli: &Cli, args: &DaemonArgs) -> Result<()> {
     let mut app = App::new(cli).await?;
+
+    // Unified channel event log (ADR 0001). The daemon appends every observed
+    // event; --stream mirrors appended lines to stdout.
+    let event_log = Arc::new(EventLog::open(&cli.store_dir())?);
 
     // Take ownership of the updates receiver
     let updates_rx = app
@@ -254,6 +281,9 @@ pub async fn run(cli: &Cli, args: &DaemonArgs) -> Result<()> {
                 prune_after: None,
                 skip_archived: false,
                 archived_only: false,
+                // Backfill is a historical import into sqlite, not live
+                // observation — it does not write the event log.
+                event_log: None,
             };
 
             let result = backfill_app.sync(opts).await;
@@ -334,6 +364,7 @@ pub async fn run(cli: &Cli, args: &DaemonArgs) -> Result<()> {
                     prune_after: None,
                     skip_archived: false,
                     archived_only: false,
+                    event_log: Some(event_log.clone()),
                 };
                 if let Err(e) = app.sync_msgs(opts).await {
                     log::warn!("daemon poll sync failed: {}", e);
@@ -376,23 +407,38 @@ pub async fn run(cli: &Cli, args: &DaemonArgs) -> Result<()> {
                                 let topic_id = extract_topic_id_from_raw(&msg.raw);
                                 let media_type = msg.media().map(|_| "media".to_string());
 
-                                // Stream output if enabled
-                                if args.stream {
-                                    use std::io::Write;
-                                    let obj = serde_json::json!({
-                                        "type": "new_message",
-                                        "chat_id": chat_id,
-                                        "id": msg.id(),
-                                        "sender_id": sender_id,
-                                        "from_me": from_me,
-                                        "ts": ts.to_rfc3339(),
-                                        "text": text,
-                                        "topic_id": topic_id,
-                                        "media_type": media_type,
-                                    });
-                                    println!("{}", serde_json::to_string(&obj).unwrap_or_default());
-                                    let _ = std::io::stdout().flush();
-                                }
+                                // Normalized envelope (ADR 0001): append to the
+                                // event log, mirror on stdout when streaming.
+                                let chat_addr = match &peer_opt {
+                                    Some(p) => eventlog::tg_address(p.id()),
+                                    None => eventlog::tg_address(msg.peer_id()),
+                                };
+                                let sender_addr =
+                                    msg.sender().and_then(|s| eventlog::tg_address(s.id()));
+                                let mut fields = eventlog::ev(
+                                    if from_me { "out" } else { "in" },
+                                    "message",
+                                    chat_addr,
+                                    sender_addr,
+                                    json!({"chat_id": chat_id, "msg_id": msg.id().to_string()}),
+                                );
+                                fields.insert("text".into(), json!(text));
+                                fields.insert(
+                                    "reply_to".into(),
+                                    reply_to_id
+                                        .map(|id| Value::from(id.to_string()))
+                                        .unwrap_or(Value::Null),
+                                );
+                                fields.insert("topic".into(), json!(topic_id));
+                                fields.insert(
+                                    "blob".into(),
+                                    msg.media()
+                                        .map(|m| {
+                                            eventlog::blob_ref_for_media(&m, chat_id, msg.id())
+                                        })
+                                        .unwrap_or(Value::Null),
+                                );
+                                emit(&event_log, args.stream, fields);
 
                                 // Store message directly - get fresh store for each operation
                                 if let Err(e) = app.get_store().await?.upsert_message(UpsertMessageParams {
@@ -470,19 +516,15 @@ pub async fn run(cli: &Cli, args: &DaemonArgs) -> Result<()> {
 
                                 let text = msg.text().to_string();
 
-                                // Stream output if enabled
-                                if args.stream {
-                                    use std::io::Write;
-                                    let obj = serde_json::json!({
-                                        "type": "message_edited",
-                                        "chat_id": chat_id,
-                                        "id": msg.id(),
-                                        "text": text,
-                                        "edit_ts": Utc::now().to_rfc3339(),
-                                    });
-                                    println!("{}", serde_json::to_string(&obj).unwrap_or_default());
-                                    let _ = std::io::stdout().flush();
-                                }
+                                let mut fields = eventlog::ev(
+                                    if msg.outgoing() { "out" } else { "in" },
+                                    "edit",
+                                    eventlog::tg_address(peer.id()),
+                                    msg.sender().and_then(|s| eventlog::tg_address(s.id())),
+                                    json!({"chat_id": chat_id, "msg_id": msg.id().to_string()}),
+                                );
+                                fields.insert("text".into(), json!(text));
+                                emit(&event_log, args.stream, fields);
 
                                 // Update message text - get fresh store for each operation
                                 if let Err(e) = app.get_store().await?.update_message_text(chat_id, msg.id() as i64, &text).await {
@@ -501,24 +543,144 @@ pub async fn run(cli: &Cli, args: &DaemonArgs) -> Result<()> {
                                     _ => continue,
                                 };
 
-                                if args.stream {
-                                    use std::io::Write;
-                                    let obj = serde_json::json!({
-                                        "type": "message_deleted",
-                                        "chat_id": chat_id,
-                                        "message_ids": msg_ids,
-                                    });
-                                    println!("{}", serde_json::to_string(&obj).unwrap_or_default());
-                                    let _ = std::io::stdout().flush();
-                                }
+                                // Non-channel deletes carry no chat id at all —
+                                // the envelope's chat is null there (ADR 0001 §2).
+                                let fields = eventlog::ev(
+                                    "in",
+                                    "delete",
+                                    chat_id.map(|id| format!("tg:channel:{}", id)),
+                                    None,
+                                    json!({
+                                        "msg_ids": msg_ids
+                                            .iter()
+                                            .map(|id| id.to_string())
+                                            .collect::<Vec<_>>()
+                                    }),
+                                );
+                                emit(&event_log, args.stream, fields);
 
                                 // Note: We don't delete from local DB by default
                                 // Messages remain for history. Add --delete-on-remote-delete flag if needed.
                             }
-                            Update::Raw(raw) => {
-                                // Log unhandled update types for debugging
-                                log::debug!("Unhandled raw update: {:?}", raw.raw);
-                            }
+                            Update::Raw(raw) => match &raw.raw {
+                                // Reaction snapshot on a message. Telegram sends
+                                // the full current reaction state, not a delta —
+                                // an empty snapshot means reactions were removed.
+                                tl::enums::Update::MessageReactions(u) => {
+                                    let chat = eventlog::tg_address_from_raw_peer(&u.peer);
+                                    let tl::enums::MessageReactions::Reactions(r) = &u.reactions;
+                                    let counts: Vec<Value> = r
+                                        .results
+                                        .iter()
+                                        .map(|tl::enums::ReactionCount::Count(c)| {
+                                            json!({
+                                                "emoji": reaction_emoji(&c.reaction),
+                                                "count": c.count,
+                                            })
+                                        })
+                                        .collect();
+                                    let recent = r
+                                        .recent_reactions
+                                        .as_ref()
+                                        .and_then(|v| v.first())
+                                        .map(|tl::enums::MessagePeerReaction::Reaction(pr)| pr);
+                                    let emoji = recent
+                                        .and_then(|pr| reaction_emoji(&pr.reaction))
+                                        .or_else(|| {
+                                            r.results.first().and_then(
+                                                |tl::enums::ReactionCount::Count(c)| {
+                                                    reaction_emoji(&c.reaction)
+                                                },
+                                            )
+                                        });
+                                    let sender = recent
+                                        .map(|pr| eventlog::tg_address_from_raw_peer(&pr.peer_id));
+                                    let mut fields = eventlog::ev(
+                                        "in",
+                                        "reaction",
+                                        Some(chat),
+                                        sender,
+                                        json!({
+                                            "msg_id": u.msg_id.to_string(),
+                                            "reactions": counts,
+                                        }),
+                                    );
+                                    fields.insert(
+                                        "emoji".into(),
+                                        emoji.map(Value::from).unwrap_or(Value::Null),
+                                    );
+                                    emit(&event_log, args.stream, fields);
+                                }
+                                // The peer read messages we sent (DMs / basic groups).
+                                tl::enums::Update::ReadHistoryOutbox(u) => {
+                                    let chat = eventlog::tg_address_from_raw_peer(&u.peer);
+                                    let sender = if chat.starts_with("tg:user:") {
+                                        Some(chat.clone())
+                                    } else {
+                                        None
+                                    };
+                                    let mut fields = eventlog::ev(
+                                        "in",
+                                        "read-receipt",
+                                        Some(chat),
+                                        sender,
+                                        json!({"max_id": u.max_id.to_string()}),
+                                    );
+                                    fields.insert("through".into(), json!(u.max_id.to_string()));
+                                    emit(&event_log, args.stream, fields);
+                                }
+                                // Our messages were read in a channel/supergroup.
+                                tl::enums::Update::ReadChannelOutbox(u) => {
+                                    let mut fields = eventlog::ev(
+                                        "in",
+                                        "read-receipt",
+                                        Some(format!("tg:channel:{}", u.channel_id)),
+                                        None,
+                                        json!({"max_id": u.max_id.to_string()}),
+                                    );
+                                    fields.insert("through".into(), json!(u.max_id.to_string()));
+                                    emit(&event_log, args.stream, fields);
+                                }
+                                tl::enums::Update::UserTyping(u) => {
+                                    let addr = format!("tg:user:{}", u.user_id);
+                                    let mut fields = eventlog::ev(
+                                        "in",
+                                        "typing",
+                                        Some(addr.clone()),
+                                        Some(addr),
+                                        json!({"action": format!("{:?}", u.action)}),
+                                    );
+                                    fields.insert("topic".into(), json!(u.top_msg_id));
+                                    emit(&event_log, args.stream, fields);
+                                }
+                                tl::enums::Update::ChatUserTyping(u) => {
+                                    let fields = eventlog::ev(
+                                        "in",
+                                        "typing",
+                                        Some(format!("tg:chat:{}", u.chat_id)),
+                                        Some(eventlog::tg_address_from_raw_peer(&u.from_id)),
+                                        json!({"action": format!("{:?}", u.action)}),
+                                    );
+                                    emit(&event_log, args.stream, fields);
+                                }
+                                tl::enums::Update::ChannelUserTyping(u) => {
+                                    let mut fields = eventlog::ev(
+                                        "in",
+                                        "typing",
+                                        Some(format!("tg:channel:{}", u.channel_id)),
+                                        Some(eventlog::tg_address_from_raw_peer(&u.from_id)),
+                                        json!({"action": format!("{:?}", u.action)}),
+                                    );
+                                    fields.insert("topic".into(), json!(u.top_msg_id));
+                                    emit(&event_log, args.stream, fields);
+                                }
+                                // Own read state from other devices
+                                // (ReadHistoryInbox/ReadChannelInbox) is skipped:
+                                // it is not a counterparty receipt.
+                                other => {
+                                    log::debug!("Unhandled raw update: {:?}", other);
+                                }
+                            },
                             _ => {
                                 // CallbackQuery, InlineQuery, etc. - not relevant for message sync
                             }

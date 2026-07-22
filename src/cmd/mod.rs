@@ -1,4 +1,6 @@
 pub mod auth;
+pub mod blobs;
+pub mod capabilities;
 pub mod chats;
 pub mod clear;
 pub mod completions;
@@ -9,6 +11,7 @@ pub mod drafts;
 pub mod export;
 pub mod folders;
 pub mod messages;
+pub mod op;
 pub mod polls;
 pub mod profile;
 pub mod read;
@@ -52,6 +55,12 @@ pub enum Command {
     },
     /// Send a message
     Send(send::SendArgs),
+    /// Execute a channel-adapter command (ADR 0001 grammar), emitting a result receipt
+    Op(op::OpArgs),
+    /// Print the channel capability descriptor (ADR 0001)
+    Capabilities,
+    /// Resolve referenced blobs from the event log into the content-addressed store
+    Blobs(blobs::BlobsArgs),
     /// Search and show contacts
     Contacts {
         #[command(subcommand)]
@@ -119,6 +128,9 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Chats { cmd } => chats::run(&cli, cmd).await,
         Command::Messages { cmd } => messages::run(&cli, cmd).await,
         Command::Send(args) => send::run(&cli, args).await,
+        Command::Op(args) => op::run(&cli, args).await,
+        Command::Capabilities => capabilities::run(&cli),
+        Command::Blobs(args) => blobs::run(&cli, args).await,
         Command::Contacts { cmd } => contacts::run(&cli, cmd).await,
         Command::Read(args) => read::run(&cli, args).await,
         Command::Stickers { cmd } => stickers::run(&cli, cmd).await,

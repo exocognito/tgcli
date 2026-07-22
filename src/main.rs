@@ -1,8 +1,10 @@
 #![allow(clippy::uninlined_format_args)]
 
 mod app;
+mod blobs;
 mod cmd;
 mod error;
+mod eventlog;
 mod out;
 mod security;
 mod shutdown;

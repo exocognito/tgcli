@@ -38,6 +38,8 @@ rpassword = "7"
 base64 = "0.22"
 rand = "0.9.3"
 futures = "0.3"
+sha2 = "0.10"
+fs2 = "0.4"
 
 [profile.release]
 opt-level = 3

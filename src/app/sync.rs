@@ -48,6 +48,10 @@ pub struct SyncOptions {
     pub skip_archived: bool,
     /// Sync ONLY archived chats (opposite of --skip-archived)
     pub archived_only: bool,
+    /// When set, fetched messages are appended to the unified channel event
+    /// log as ADR 0001 envelopes (and streamed as such instead of the legacy
+    /// per-message JSON). Used by the daemon's poll backstop.
+    pub event_log: Option<std::sync::Arc<crate::eventlog::EventLog>>,
 }
 
 /// Get media type string and file extension from grammers Media enum
@@ -714,6 +718,7 @@ impl App {
         let incremental = opts.incremental;
         let messages_per_chat = opts.messages_per_chat;
         let output_mode = opts.output;
+        let event_log = opts.event_log.clone();
 
         // Progress output task
         let show_progress = opts.show_progress;
@@ -762,6 +767,7 @@ impl App {
                 let cancel_token = cancellation_token.clone();
                 let cancelled_flag = cancelled.clone();
                 let chat_name_for_output = chat.name.clone();
+                let event_log = event_log.clone();
 
                 async move {
                     let _permit = sem.acquire().await.unwrap();
@@ -907,33 +913,89 @@ impl App {
                                 };
 
                                 // Stream output immediately (before collecting all results)
-                                match output_mode {
-                                    OutputMode::Text => {
-                                        let output = SyncMessageOutput::new(
-                                            chat.id,
-                                            &chat_name_for_output,
-                                            &fetched_msg,
-                                            false,
-                                        );
-                                        println!("{}", output);
-                                    }
-                                    OutputMode::Json | OutputMode::Stream => {
-                                        use std::io::Write;
-                                        let output = SyncMessageOutput::new(
-                                            chat.id,
-                                            &chat_name_for_output,
-                                            &fetched_msg,
-                                            output_mode == OutputMode::Stream,
-                                        );
-                                        println!(
-                                            "{}",
-                                            serde_json::to_string(&output).unwrap_or_default()
-                                        );
-                                        if output_mode == OutputMode::Stream {
-                                            let _ = std::io::stdout().flush();
+                                if let Some(elog) = &event_log {
+                                    // ADR 0001 envelope path (daemon poll backstop):
+                                    // append to the unified event log; when
+                                    // streaming, mirror the envelope line.
+                                    use serde_json::{json, Value};
+                                    let mut fields = crate::eventlog::ev(
+                                        if fetched_msg.from_me { "out" } else { "in" },
+                                        "message",
+                                        crate::eventlog::tg_address(peer_ref.id),
+                                        msg.sender()
+                                            .and_then(|s| crate::eventlog::tg_address(s.id())),
+                                        json!({
+                                            "chat_id": chat.id,
+                                            "msg_id": fetched_msg.id.to_string(),
+                                        }),
+                                    );
+                                    fields.insert("text".into(), json!(fetched_msg.text));
+                                    fields.insert(
+                                        "reply_to".into(),
+                                        fetched_msg
+                                            .reply_to_id
+                                            .map(|id| Value::from(id.to_string()))
+                                            .unwrap_or(Value::Null),
+                                    );
+                                    fields.insert("topic".into(), json!(fetched_msg.topic_id));
+                                    fields.insert(
+                                        "blob".into(),
+                                        msg.media()
+                                            .map(|m| {
+                                                crate::eventlog::blob_ref_for_media(
+                                                    &m,
+                                                    chat.id,
+                                                    msg.id(),
+                                                )
+                                            })
+                                            .unwrap_or(Value::Null),
+                                    );
+                                    match elog.append(fields) {
+                                        Ok(event) => {
+                                            if output_mode == OutputMode::Stream {
+                                                use std::io::Write;
+                                                println!(
+                                                    "{}",
+                                                    serde_json::to_string(&event)
+                                                        .unwrap_or_default()
+                                                );
+                                                let _ = std::io::stdout().flush();
+                                            }
                                         }
+                                        Err(e) => log::warn!(
+                                            "Failed to append poll event: {:#}",
+                                            e
+                                        ),
                                     }
-                                    OutputMode::None => {}
+                                } else {
+                                    match output_mode {
+                                        OutputMode::Text => {
+                                            let output = SyncMessageOutput::new(
+                                                chat.id,
+                                                &chat_name_for_output,
+                                                &fetched_msg,
+                                                false,
+                                            );
+                                            println!("{}", output);
+                                        }
+                                        OutputMode::Json | OutputMode::Stream => {
+                                            use std::io::Write;
+                                            let output = SyncMessageOutput::new(
+                                                chat.id,
+                                                &chat_name_for_output,
+                                                &fetched_msg,
+                                                output_mode == OutputMode::Stream,
+                                            );
+                                            println!(
+                                                "{}",
+                                                serde_json::to_string(&output).unwrap_or_default()
+                                            );
+                                            if output_mode == OutputMode::Stream {
+                                                let _ = std::io::stdout().flush();
+                                            }
+                                        }
+                                        OutputMode::None => {}
+                                    }
                                 }
 
                                 messages.push(fetched_msg);

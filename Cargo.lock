@@ -649,6 +649,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs2"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9564fc758e15025b46aa6643b1b77d047d1a56a1aea6e01002ac0c7026876213"
+dependencies = [
+ "libc",
+ "winapi",
+]
+
+[[package]]
 name = "futf"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2530,6 +2540,7 @@ dependencies = [
  "clap_complete",
  "dirs 5.0.1",
  "env_logger",
+ "fs2",
  "futures",
  "grammers-client",
  "grammers-mtsender",
@@ -2540,6 +2551,7 @@ dependencies = [
  "rpassword",
  "serde",
  "serde_json",
+ "sha2",
  "shellexpand",
  "tokio",
  "tokio-util",
