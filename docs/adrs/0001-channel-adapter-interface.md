@@ -15,7 +15,7 @@ waxo (pi-waldorf) is hard-wired to wacli's unix-socket daemon contract (`whatsap
 
 | channel | chat/sender address examples | notes |
 |---|---|---|
-| Telegram | `tg:user:5211979817`, `tg:group:987654`, `tg:channel:112233` | bare peer id; the `user/group/channel` kind is required because Telegram bare ids are only unique within a peer namespace (**verified**: grammers `PeerId::kind()`) |
+| Telegram | `tg:user:5211979817`, `tg:chat:987654` (basic group), `tg:channel:112233` (channel *or* supergroup) | bare peer id; the kind prefix is required because Telegram bare ids are only unique within a peer namespace, and it must be the **namespace** (`user`/`chat`/`channel`, **verified**: grammers `PeerId::kind()`), not the cosmetic group/channel distinction — supergroups are channels under the hood and the megagroup flag isn't derivable from every update (bulk deletes, empty peer-map pushes), so a cosmetic kind would give one chat two addresses |
 | WhatsApp | `wa:15551234567@s.whatsapp.net`, `wa:120363…@g.us`, `wa:…@lid` | JID verbatim; the same human appears under both `@s.whatsapp.net` and `@lid` forms (**verified**: `sameWhatsAppAccount`/`selectOwnerChatJids` in whatsapp-core.ts exist precisely because of this) — both forms are distinct addresses; equivalence lives in the contact map, not the address grammar |
 | agent-mail | `mail:oscollins@gmail.com` | lowercased mailbox address |
 
@@ -95,6 +95,8 @@ Types: `message`, `edit`, `delete`, `reaction`, `read-receipt`, `typing`, `inten
 ### Outbound: intent + result + idempotency
 
 Every outbound command produces **two** events: `intent` (before the network call, embeds the full command) and `result` (native id on success, typed error on failure). Commands carry a client-generated `cmd_id` and an optional `idempotency_key`. The adapter MUST NOT re-execute a command whose `idempotency_key` already has an `ok:true` result in the log — it re-emits the recorded result. This makes consumer retries safe. Limit (**stated, not solved**): a crash between the network call and the result append can still double-send on retry; channels with native dedup (email Message-ID) can close this, WhatsApp/Telegram cannot without server support.
+
+Note on echoes: a send made through the adapter yields `intent` + `result`, and the channel may *also* push the sent message back as a `dir:"out"` `type:"message"` event (Telegram does; so does a send made from Sam's phone directly). This is intentional — the message event is the observation, the result is the receipt — and consumers dedup by `(chat, native msg id)`.
 
 ## 3. Capability model
 
