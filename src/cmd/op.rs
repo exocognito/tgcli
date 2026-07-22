@@ -79,6 +79,12 @@ pub async fn run(cli: &Cli, args: &OpArgs) -> Result<()> {
         .get("idempotency_key")
         .and_then(Value::as_str)
         .map(str::to_string);
+    // Absence of a result defaults to not-ok (ADR 0001 §2): every command has
+    // a bounded lifetime, recorded as an absolute deadline on the intent.
+    let timeout_ms = match cmd.get("timeout_ms") {
+        None => Some(DEFAULT_TIMEOUT_MS),
+        Some(v) => v.as_u64().filter(|ms| *ms > 0),
+    };
 
     let store_dir = cli.store_dir();
     let log = EventLog::open(&store_dir)?;
@@ -96,9 +102,18 @@ pub async fn run(cli: &Cli, args: &OpArgs) -> Result<()> {
     // Intent first: the command is on record before any network attempt.
     let mut intent = eventlog::ev("out", "intent", chat.clone(), None, json!({}));
     intent.insert("cmd".into(), cmd.clone());
+    intent.insert(
+        "deadline".into(),
+        timeout_ms
+            .map(|ms| {
+                json!((chrono::Utc::now() + chrono::Duration::milliseconds(ms as i64))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+            })
+            .unwrap_or(Value::Null),
+    );
     log.append(intent)?;
 
-    let outcome = execute(cli, &store_dir, &verb, &to, &cmd).await;
+    let outcome = execute(cli, &store_dir, &verb, &to, &cmd, timeout_ms).await;
 
     let mut result = eventlog::ev("out", "result", chat, None, outcome.native);
     result.insert("cmd_id".into(), json!(cmd_id));
@@ -146,7 +161,16 @@ pub async fn run(cli: &Cli, args: &OpArgs) -> Result<()> {
     Ok(())
 }
 
-async fn execute(cli: &Cli, store_dir: &str, verb: &str, to: &str, cmd: &Value) -> Outcome {
+const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+
+async fn execute(
+    cli: &Cli,
+    store_dir: &str,
+    verb: &str,
+    to: &str,
+    cmd: &Value,
+    timeout_ms: Option<u64>,
+) -> Outcome {
     let supported = matches!(
         verb,
         "send.text" | "send.media" | "react" | "edit" | "delete" | "read" | "typing"
@@ -158,14 +182,30 @@ async fn execute(cli: &Cli, store_dir: &str, verb: &str, to: &str, cmd: &Value) 
         );
     }
 
+    let Some(timeout_ms) = timeout_ms else {
+        return Outcome::fail(
+            "bad_command",
+            "timeout_ms must be a positive integer (milliseconds)".into(),
+        );
+    };
+
     let (_kind, chat_id) = match eventlog::parse_tg_address(to) {
         Ok(v) => v,
         Err(e) => return Outcome::fail("bad_address", format!("{e:#}")),
     };
 
-    match run_verb(cli, store_dir, verb, chat_id, cmd).await {
-        Ok(outcome) => outcome,
-        Err(e) => Outcome::fail("send_failed", format!("{e:#}")),
+    match tokio::time::timeout(
+        std::time::Duration::from_millis(timeout_ms),
+        run_verb(cli, store_dir, verb, chat_id, cmd),
+    )
+    .await
+    {
+        Err(_) => Outcome::fail(
+            "timeout",
+            format!("no outcome within {timeout_ms} ms — result unknown; the send may still land"),
+        ),
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(e)) => Outcome::fail("send_failed", format!("{e:#}")),
     }
 }
 

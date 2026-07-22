@@ -1,6 +1,6 @@
 # ADR 0001: Channel-adapter interface (spike)
 
-- **Status:** Spike — for review at the post-spike gate (§7)
+- **Status:** Spike — for review at the post-spike gate (§8)
 - **Date:** 2026-07-22
 - **Decider:** Sam
 - **Scope:** Design covers three channels — WhatsApp (wacli), Telegram (tgcli), agent-mail (email). Only tgcli (Telegram user-account) is implemented in this spike; wa/email are analyzed against their known reality.
@@ -23,6 +23,7 @@ Rules:
 
 - An address identifies a **conversation scope** (a chat), not a sub-thread. Telegram forum topics and email threads are fields on events/commands (`topic`, `thread`), not part of the address. Rationale: threads come and go inside a stable relationship; putting them in the address would mint new conversation identities per thread.
 - **Native message IDs are opaque strings, first-class, never normalized.** Their uniqueness scope differs by channel — Telegram msg ids are per-chat ints (**verified**), WhatsApp msgIds are per-chat strings, email Message-IDs are global (**assumed**, per RFC 5322 in practice). Therefore a full message reference is always the triple `(channel, chat, native_id)`.
+- **Replies (`reply_to`) are optional metadata, first-class when present.** A message need not be a reply, so the interface never requires it; when present it is a bare native message id *within the same chat* (chat + channel come from the event/command context). Channels whose native quoting needs more than an id — WhatsApp group quotes require the quoted text and sender (**verified**: `quotedReplyParamError` in whatsapp-core.ts) — reconstruct those from their own store/log adapter-side. Consumers never supply channel-specific quoting fields.
 - **Event id** (log-internal): `<channel>:<seq>` (e.g. `tg:412`) — stable, cheap to reference from the agent-sessions log (§5).
 
 **Canonical contacts** ("this is Sam, everywhere"): a `contacts.json` owned by the consumer (not the adapters), mapping canonical handle → per-channel addresses:
@@ -79,7 +80,7 @@ Types: `message`, `edit`, `delete`, `reaction`, `read-receipt`, `typing`, `inten
 {"v":1,"seq":104,"event_id":"tg:104","ts":"2026-07-22T09:16:00.000Z","channel":"tg","dir":"in","type":"read-receipt","chat":"tg:user:5211979817","sender":"tg:user:5211979817","native":{"max_id":"12880"},"through":"12880"}
 {"v":1,"seq":105,"event_id":"tg:105","ts":"2026-07-22T09:16:10.000Z","channel":"tg","dir":"in","type":"typing","chat":"tg:user:5211979817","sender":"tg:user:5211979817","native":{"action":"typing"}}
 
-{"v":1,"seq":106,"event_id":"tg:106","ts":"2026-07-22T09:16:30.000Z","channel":"tg","dir":"out","type":"intent","chat":"tg:user:5211979817","sender":null,"native":{},"cmd":{"cmd_id":"c-01J3QZ8","idempotency_key":"waxo-reply-8842","verb":"send.text","to":"tg:user:5211979817","text":"got it, reading now","reply_to":"12873"}}
+{"v":1,"seq":106,"event_id":"tg:106","ts":"2026-07-22T09:16:30.000Z","channel":"tg","dir":"out","type":"intent","chat":"tg:user:5211979817","sender":null,"native":{},"deadline":"2026-07-22T09:17:00.000Z","cmd":{"cmd_id":"c-01J3QZ8","idempotency_key":"waxo-reply-8842","verb":"send.text","to":"tg:user:5211979817","text":"got it, reading now","reply_to":"12873","timeout_ms":30000}}
 {"v":1,"seq":107,"event_id":"tg:107","ts":"2026-07-22T09:16:31.402Z","channel":"tg","dir":"out","type":"result","chat":"tg:user:5211979817","sender":null,"native":{"chat_id":5211979817,"msg_id":"12881"},"cmd_id":"c-01J3QZ8","idempotency_key":"waxo-reply-8842","verb":"send.text","ok":true,"error":null}
 {"v":1,"seq":90,"event_id":"wa:90","ts":"2026-07-22T09:16:32.000Z","channel":"wa","dir":"out","type":"result","chat":"wa:15551234567@s.whatsapp.net","sender":null,"native":{},"cmd_id":"c-01J3QZ9","idempotency_key":null,"verb":"react","ok":false,"error":{"code":"send_failed","message":"socket timeout"}}
 
@@ -94,7 +95,12 @@ Types: `message`, `edit`, `delete`, `reaction`, `read-receipt`, `typing`, `inten
 
 ### Outbound: intent + result + idempotency
 
-Every outbound command produces **two** events: `intent` (before the network call, embeds the full command) and `result` (native id on success, typed error on failure). Commands carry a client-generated `cmd_id` and an optional `idempotency_key`. The adapter MUST NOT re-execute a command whose `idempotency_key` already has an `ok:true` result in the log — it re-emits the recorded result. This makes consumer retries safe. Limit (**stated, not solved**): a crash between the network call and the result append can still double-send on retry; channels with native dedup (email Message-ID) can close this, WhatsApp/Telegram cannot without server support.
+Every outbound command produces **two** events: `intent` (before the network call, embeds the full command) and `result` (native id on success, typed error on failure). Commands carry a client-generated `cmd_id` and an optional `idempotency_key`. The adapter MUST NOT re-execute a command whose `idempotency_key` already has an `ok:true` result in the log — it re-emits the recorded result. This makes consumer retries safe.
+
+**Timeouts — absence of a result defaults to not-ok.** Commands carry an optional `timeout_ms` (adapter default: 30 000). The intent event records the absolute `deadline` derived from it. Two enforcement layers:
+
+1. The adapter bounds its own network call and, on expiry, appends `result` with `ok:false, error.code:"timeout"` — the outcome is genuinely unknown (the send may still land; if it does, the channel's echo of the sent message surfaces as an ordinary `dir:"out"` message event).
+2. If the adapter itself died, the recorded `deadline` makes the rule mechanical for any reader: an intent past its deadline with no matching `result` **is** failed-unknown — no result needed to conclude it. A sweeper MAY materialize that conclusion as a timeout result (at most one result per `cmd_id`), but consumers must not require it. Limit (**stated, not solved**): a crash between the network call and the result append can still double-send on retry; channels with native dedup (email Message-ID) can close this, WhatsApp/Telegram cannot without server support.
 
 Note on echoes: a send made through the adapter yields `intent` + `result`, and the channel may *also* push the sent message back as a `dir:"out"` `type:"message"` event (Telegram does; so does a send made from Sam's phone directly). This is intentional — the message event is the observation, the result is the receipt — and consumers dedup by `(chat, native msg id)`.
 
@@ -161,7 +167,19 @@ The minimal surface every channel CLI must implement:
 
 **Transport-agnostic by construction.** Today's reality: tgcli is stdout-JSONL streaming daemon + one-shot commands; wacli is a long-lived bidirectional unix-socket daemon. Both shapes satisfy the contract because the contract is *files + command JSON*, not a transport: the log file is the source of truth (a streaming daemon's stdout is just a mirror of appended lines), commands may arrive via one-shot argv, stdin, or a socket line. `seq` checkpointing works identically either way.
 
-## 7. Review gate (after this spike — Sam decides)
+## 7. Stress tests — channels beyond messaging (analysis only)
+
+Three deliberately hard cases, to check the abstraction before formalizing it. None are built here.
+
+**Realtime audio (e.g. gpt-realtime duplex voice).** The address stays a stable peer endpoint (`voice:user:<device-or-account>` — resolved via contacts.json like any other); each call is a *thread* (`topic`/`thread` field carries the call/session id), exactly as forum topics and email threads do — calls never mint new conversation identities. What lands in the log: finalized utterances as ordinary `message` events (dir in = Sam speaks, out = agent speaks) tagged with the call thread; barge-in/speaking maps to `typing`; the call recording is a blob (born `referenced`, materialized post-call). Partial/streaming transcripts stay out of the log — too chatty, no archival value. The critical boundary: **the duplex media plane (PCM/opus over websocket) never touches the log.** The log is the record and control plane, not the transport — the same split already made for blob bytes. Gaps this exposes, deferred to formalization: a call-lifecycle event type (`call` with `phase: started|ended`) and a `call.start` verb — both are additive (envelope `v` and typed-`unsupported` verbs exist precisely for this).
+
+**Video call (Zoom / Meet).** Same shape as audio via a meeting-bot participant adapter: address `zoom:user:<email>`, meeting id as thread, join/leave as lifecycle events, in-call chat as ordinary `message` events, transcript segments as messages attributed per participant address, screen-share captures and recordings as blobs. Capabilities are sparse (no edit/delete/react/receipts) — the capability model absorbs that without special cases.
+
+**First-party app (React Native thin client).** The degenerate — and ideal — case: when we own both endpoints, the "network" is ours, so native events *are* envelopes and the adapter approaches the identity function. The app renders a windowed tail of `events.jsonl` directly (thin client: UX and rendering only, no protocol translation) and sends by emitting the same command grammar. It is the first channel where the capability column is a product decision rather than a platform constraint (rich buttons, structured cards — all declarable). It also acts as a forcing function on the schema: if a chat UX can be rendered from envelopes alone, the envelope is complete; anything the app needs that isn't in an envelope is a schema gap surfaced early.
+
+**Conclusion:** the four pillars hold for all three. What changes per channel is the capability descriptor and (for realtime) two additive vocabulary entries — not the architecture. (**Assumed** — this is paper analysis; the review gate below decides whether to prove any of it.)
+
+## 8. Review gate (after this spike — Sam decides)
 
 1. **Kill or rebuild tgcli** for permanent keeping (this spike deliberately does not decide).
 2. **Formalize the spec** (extract from this ADR into a versioned schema), **retrofit wacli**, and **add agentmail** as the third adapter.
