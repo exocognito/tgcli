@@ -96,6 +96,22 @@ fn extract_topic_from_message(msg: &tl::enums::Message) -> Option<i32> {
     None
 }
 
+/// Raw `from_id` (sender peer) from a message-bearing update. Pushed updates arrive with an empty
+/// peer map, so `msg.sender()` is None; `from_id` still carries the sender, which owner-gating needs.
+fn extract_from_id_from_raw(raw: &tl::enums::Update) -> Option<&tl::enums::Peer> {
+    let msg = match raw {
+        tl::enums::Update::NewMessage(m) => &m.message,
+        tl::enums::Update::NewChannelMessage(m) => &m.message,
+        tl::enums::Update::EditMessage(m) => &m.message,
+        tl::enums::Update::EditChannelMessage(m) => &m.message,
+        _ => return None,
+    };
+    match msg {
+        tl::enums::Message::Message(m) => m.from_id.as_ref(),
+        _ => None,
+    }
+}
+
 /// Determine chat kind from a bare PeerId (used when the message peer-map is
 /// empty, e.g. for pushed realtime updates). Note: Telegram supergroups are
 /// channels under the hood, so a `Channel` PeerId is reported as "channel"
@@ -413,8 +429,16 @@ pub async fn run(cli: &Cli, args: &DaemonArgs) -> Result<()> {
                                     Some(p) => eventlog::tg_address(p.id()),
                                     None => eventlog::tg_address(msg.peer_id()),
                                 };
-                                let sender_addr =
-                                    msg.sender().and_then(|s| eventlog::tg_address(s.id()));
+                                // Pushed updates often arrive with an empty peer map, so
+                                // msg.sender() is None. Fall back to the raw message's from_id so
+                                // group messages still carry a resolvable sender (owner-gating).
+                                let sender_addr = msg
+                                    .sender()
+                                    .and_then(|s| eventlog::tg_address(s.id()))
+                                    .or_else(|| {
+                                        extract_from_id_from_raw(&msg.raw)
+                                            .map(eventlog::tg_address_from_raw_peer)
+                                    });
                                 let mut fields = eventlog::ev(
                                     if from_me { "out" } else { "in" },
                                     "message",
