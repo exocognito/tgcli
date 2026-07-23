@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One log, many channels</title>
+<style>
+  :root{
+    --bg:#faf9f7; --card:#ffffff; --ink:#1c1f24; --mut:#6b7280; --line:#e3e1dc;
+    --accent:#6d4fc4; --accent-soft:#f1edfc; --band1:#6d4fc4; --band2:#8b6fe0;
+    --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+    --serif:"Charter","Iowan Old Style",Palatino,Georgia,serif;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;
+    --magenta:#e91e8c;
+    --wa:#2e9e5b; --tg:#3b82c4; --mail:#d97a2b; --gm:#c14b3f; --sl:#7c3aed;
+    --im:#3aa757; --xx:#4b5563; --rd:#e0632a; --r2:#c98718; --pl:#0e7d8a;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#14161a; --card:#1d2026; --ink:#e8e6e1; --mut:#9aa1ac; --line:#32363e;
+      --accent:#a78ef0; --accent-soft:#292344; --band1:#4c3690; --band2:#6a4fc0;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
+       font-size:15.5px;line-height:1.55;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1120px;margin:0 auto;padding:40px 24px 90px}
+  h2{font-size:21px;margin:64px 0 4px}
+  .sub{color:var(--mut);margin:0 0 20px;font-size:14.5px}
+  code{font-family:var(--mono);font-size:.92em}
+
+  /* ---------- lede carousel ---------- */
+  .lede-card{position:relative;background:var(--card);border:1px solid var(--line);
+    border-radius:14px;padding:56px 64px 44px;min-height:230px;
+    display:flex;flex-direction:column;justify-content:center;cursor:grab;user-select:none}
+  .lede-card:active{cursor:grabbing}
+  .lede-card .magenta-dot{position:absolute;top:4px;right:4px;width:4px;height:4px;
+    border-radius:50%;background:var(--magenta)}
+  .lede{display:none;font-family:var(--serif);font-weight:400;
+    font-size:clamp(24px,3.4vw,36px);line-height:1.32;letter-spacing:-.01em;margin:0}
+  .lede.active{display:block;animation:fadeUp .45s ease}
+  .lede em{font-style:italic;color:var(--accent)}
+  .lede .q{color:var(--mut)}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+  .lede-nav{display:flex;align-items:center;gap:14px;margin-top:28px;color:var(--mut);font-size:13px}
+  .lede-nav button{all:unset;cursor:pointer;padding:2px 10px;border:1px solid var(--line);
+    border-radius:8px;color:var(--ink);font-size:15px;line-height:1.4;background:var(--bg)}
+  .lede-nav button:hover{border-color:var(--accent);color:var(--accent)}
+  .lede-dots{display:flex;gap:6px}
+  .lede-dots i{width:6px;height:6px;border-radius:50%;background:var(--line);transition:background .2s}
+  .lede-dots i.on{background:var(--accent)}
+  .lede-hint{margin-left:auto;font-size:12px}
+
+  /* ---------- diagram ---------- */
+  .diagram-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:14px;
+    background:var(--card);padding:26px 0 30px}
+  .diagram{min-width:1640px;padding:0 22px}
+  .drow{display:grid;grid-template-columns:104px repeat(10,1fr);gap:10px;align-items:stretch}
+  .dlabel{position:sticky;left:0;z-index:3;background:var(--card);
+    display:flex;align-items:center;font-size:11px;font-weight:600;letter-spacing:.09em;
+    text-transform:uppercase;color:var(--mut);padding-left:2px}
+  .span10{grid-column:2 / 12}
+
+  .harness{border:1.5px dashed var(--mut);border-radius:12px;background:var(--bg);
+    padding:14px 22px;text-align:center}
+  .bandtext{position:sticky;left:148px;width:max-content;max-width:760px;text-align:center}
+  .harness b{font-size:17px}
+  .harness .hs{color:var(--mut);font-size:13.5px;margin-top:2px}
+  .swap-pill{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.06em;
+    text-transform:uppercase;color:var(--accent);background:var(--accent-soft);
+    border-radius:99px;padding:2px 9px;margin-left:8px;vertical-align:2px}
+
+  .logband{border-radius:12px;color:#fff;text-align:center;padding:16px 22px 14px;
+    background:linear-gradient(100deg,var(--band1),var(--band2));position:relative}
+  .logband b{font-size:18px;letter-spacing:-.01em}
+  .logband .ls{opacity:.92;font-size:13.5px;margin-top:3px}
+  .logband .ticker{font-family:var(--mono);font-size:10.5px;opacity:.55;white-space:nowrap;
+    overflow:hidden;margin-top:10px;text-align:left;mask-image:linear-gradient(90deg,#000 88%,transparent)}
+
+  .arrow-cell{display:flex;justify-content:center;align-items:center;padding:2px 0;color:var(--mut)}
+  .arrow-wide{display:flex;justify-content:center;align-items:center;gap:14px;
+    padding:3px 0;color:var(--mut);font-size:12.5px}
+  .varrow{flex:none}
+
+  .node{border:1.5px solid var(--c,var(--line));border-radius:11px;background:var(--card);
+    padding:10px 10px 9px;text-align:center;display:flex;flex-direction:column;
+    justify-content:center;min-height:64px}
+  .node b{font-size:14.5px;color:var(--c,var(--ink))}
+  .node .ns{color:var(--mut);font-size:11.5px;margin-top:2px;line-height:1.35}
+  .node.future{border-style:dashed;background:transparent}
+  .node.future b{opacity:.75}
+  .tag{display:inline-block;align-self:center;font-size:9.5px;font-weight:700;
+    letter-spacing:.07em;text-transform:uppercase;border-radius:99px;padding:1px 7px;margin-top:5px}
+  .tag.live{color:var(--wa);background:color-mix(in srgb,var(--wa) 12%,transparent)}
+  .tag.spike{color:var(--tg);background:color-mix(in srgb,var(--tg) 12%,transparent)}
+  .tag.next{color:var(--mail);background:color-mix(in srgb,var(--mail) 13%,transparent)}
+  .tag.future{color:var(--mut);background:color-mix(in srgb,var(--mut) 14%,transparent)}
+  .node.plain{border-color:var(--line)}
+  .node.svc{background:color-mix(in srgb,var(--mut) 6%,transparent)}
+
+  .c-wa{--c:var(--wa)} .c-tg{--c:var(--tg)} .c-mail{--c:var(--mail)} .c-gm{--c:var(--gm)}
+  .c-sl{--c:var(--sl)} .c-im{--c:var(--im)} .c-xx{--c:var(--xx)} .c-rd{--c:var(--rd)}
+  .c-r2{--c:var(--r2)} .c-pl{--c:var(--pl)}
+
+  .diagram-foot{color:var(--mut);font-size:13px;margin:14px 24px 0;display:flex;gap:28px;flex-wrap:wrap}
+  .diagram-foot span b{color:var(--ink);font-weight:600}
+
+  /* ---------- envelope section ---------- */
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:2px 0 18px}
+  .seg button{all:unset;cursor:pointer;padding:7px 18px;font-size:13.5px;font-weight:600;color:var(--mut)}
+  .seg button.on{background:var(--accent);color:#fff}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px 26px;overflow-x:auto}
+
+  .fieldrows{display:grid;grid-template-columns:max-content max-content 1fr;
+    gap:7px 26px;font-size:13.5px;min-width:640px}
+  .fieldrows .fk{font-family:var(--mono);font-weight:700;color:var(--accent)}
+  .fieldrows .fv{font-family:var(--mono);color:var(--ink);white-space:nowrap}
+  .fieldrows .fd{color:var(--mut)}
+  .fieldrows .frule{grid-column:1/-1;border-top:1px dashed var(--line);margin:6px 0 2px}
+
+  .typechips{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+  .typechips i{font-style:normal;font-family:var(--mono);font-size:12px;border:1px solid var(--line);
+    border-radius:99px;padding:3px 11px;color:var(--ink);background:var(--bg)}
+  .typechips i.dirin{border-color:color-mix(in srgb,var(--wa) 45%,transparent)}
+  .typechips i.dirout{border-color:color-mix(in srgb,var(--tg) 45%,transparent)}
+  .typechips i.prop{border-style:dashed;color:var(--mut)}
+  .chips-key{color:var(--mut);font-size:12px;margin-top:10px}
+  .chips-key s{text-decoration:none;display:inline-block;width:9px;height:9px;border-radius:50%;
+    vertical-align:-1px;margin:0 4px 0 12px;border:1.5px solid}
+  .chips-key s.in{border-color:var(--wa)} .chips-key s.out{border-color:var(--tg)}
+
+  .datalines{font-family:var(--mono);font-size:12.3px;line-height:1.6;min-width:900px}
+  .datalines .row{display:block;white-space:pre;margin:0 0 9px}
+  .datalines .row.future-line{opacity:.55}
+  .datalines .fl{display:inline-block;font-family:var(--sans);font-size:9.5px;font-weight:700;
+    letter-spacing:.07em;text-transform:uppercase;color:var(--mut);
+    background:color-mix(in srgb,var(--mut) 14%,transparent);border-radius:99px;
+    padding:0 7px;margin-right:8px;vertical-align:1px}
+  .k{color:var(--accent)} .s{color:#2e7d4f} .n{color:#b45309} .b{color:#c026d3}
+  @media (prefers-color-scheme: dark){ .s{color:#7fc99a} .n{color:#e0a35c} }
+
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:22px}
+  .card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent);
+    border-radius:0 12px 12px 0;padding:15px 18px}
+  .card h4{margin:0 0 6px;font-size:14px}
+  .card p{margin:0;color:var(--mut);font-size:13px}
+  .card pre{margin:9px 0 0;background:var(--bg);border-radius:8px;padding:8px 11px;
+    font-family:var(--mono);font-size:11.6px;overflow-x:auto;line-height:1.6}
+
+  footer{margin-top:70px;color:var(--mut);font-size:13px;border-top:1px solid var(--line);padding-top:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ================= TLDR carousel ================= -->
+  <section class="lede-card" id="ledeCard" aria-label="TLDR — swipe for variants">
+    <div class="magenta-dot" title="swipe left/right for variants"></div>
+    <p class="lede active">Flatten every channel into one append-only log, and all of messaging becomes a <em>read/write queue</em> — the one thing we already know how to scale.</p>
+    <p class="lede">We already know how to scale a queue.<br>So every conversation — every channel, both directions — <em>becomes one</em>.</p>
+    <p class="lede"><span class="q">Why architect around ten APIs</span> when each one flattens to reads and writes on a single ordered file?</p>
+    <p class="lede">Channels are device drivers.<br><em>The log is the machine.</em></p>
+    <p class="lede">One file, in order, forever. Everything that talks to Sam — or for him — is <em>a line in it</em>.</p>
+    <div class="lede-nav">
+      <button id="ledePrev" aria-label="previous">‹</button>
+      <div class="lede-dots" id="ledeDots"></div>
+      <button id="ledeNext" aria-label="next">›</button>
+      <span id="ledeCount">1 / 5</span>
+      <span class="lede-hint">swipe or ← → keys</span>
+    </div>
+  </section>
+
+  <!-- ================= diagram ================= -->
+  <h2>The whole machine</h2>
+  <p class="sub">Every layer talks both ways. The harness is swappable; the log is the only fixed point; everything below it is an adapter to some wire, with a human (or a system) on the far end.</p>
+
+  <div class="diagram-scroll">
+    <div class="diagram">
+
+      <div class="drow">
+        <div class="dlabel">harness</div>
+        <div class="span10 harness">
+          <div class="bandtext">
+            <b>waxo</b> — the model + coding harness<span class="swap-pill">swappable</span>
+            <div class="hs">Claude Code today, anything tomorrow — it only ever reads and appends the log</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="drow">
+        <div class="dlabel"></div>
+        <div class="span10 arrow-wide">
+          <span>append intents</span>
+          <svg class="varrow" viewBox="0 0 12 30" width="12" height="30" aria-hidden="true"><path d="M6 1 L2 7 H10 Z" fill="currentColor"/><line x1="6" y1="6" x2="6" y2="24" stroke="currentColor" stroke-width="1.6"/><path d="M6 29 L2 23 H10 Z" fill="currentColor"/></svg>
+          <span>read / tail events</span>
+        </div>
+      </div>
+
+      <div class="drow">
+        <div class="dlabel">the log</div>
+        <div class="span10 logband">
+          <div class="bandtext">
+            <b>events.jsonl — one append-only store</b>
+            <div class="ls">every channel · both directions · ordered by a per-channel cursor · nothing is ever rewritten</div>
+          </div>
+          <div class="ticker">{"seq":41,"channel":"tg","dir":"in","type":"message",…}  {"seq":42,"channel":"tg","dir":"out","type":"intent",…}  {"seq":17,"channel":"wa","dir":"in","type":"reaction",…}  {"seq":9,"channel":"mail","dir":"in","type":"message",…}  {"seq":43,"channel":"tg","dir":"out","type":"result","ok":true,…}</div>
+        </div>
+      </div>
+
+      <div class="drow" id="arrowsB">
+        <div class="dlabel"></div>
+      </div>
+
+      <div class="drow">
+        <div class="dlabel">adapters</div>
+        <div class="node c-wa"><b>wacli</b><div class="ns">WhatsApp</div><span class="tag live">live</span></div>
+        <div class="node c-tg"><b>tgcli</b><div class="ns">Telegram</div><span class="tag spike">this spike</span></div>
+        <div class="node c-mail"><b>agentmail</b><div class="ns">agents’ own email</div><span class="tag next">next</span></div>
+        <div class="node c-gm future"><b>gmailcli</b><div class="ns">manages Sam’s email</div><span class="tag future">future</span></div>
+        <div class="node c-sl future"><b>slackcli</b><div class="ns">Slack</div><span class="tag future">future</span></div>
+        <div class="node c-im future"><b>imsgcli</b><div class="ns">iMessage</div><span class="tag future">future</span></div>
+        <div class="node c-xx future"><b>xcli</b><div class="ns">Twitter / X</div><span class="tag future">future</span></div>
+        <div class="node c-rd future"><b>redditcli</b><div class="ns">Reddit</div><span class="tag future">future</span></div>
+        <div class="node c-r2 future"><b>r2cli</b><div class="ns">files out to the web</div><span class="tag future">future</span></div>
+        <div class="node c-pl future"><b>plaidcli</b><div class="ns">money, read-only</div><span class="tag future">future</span></div>
+      </div>
+
+      <div class="drow" id="arrowsC">
+        <div class="dlabel"></div>
+      </div>
+
+      <div class="drow">
+        <div class="dlabel">the wire</div>
+        <div class="node plain"><b>WhatsApp servers</b><div class="ns">multi-device protocol</div></div>
+        <div class="node plain"><b>Telegram</b><div class="ns">MTProto</div></div>
+        <div class="node plain"><b>SMTP / IMAP</b><div class="ns">the open mail network</div></div>
+        <div class="node plain"><b>Gmail API</b><div class="ns">Sam’s mailbox</div></div>
+        <div class="node plain"><b>Slack API</b><div class="ns">socket mode</div></div>
+        <div class="node plain"><b>iMessage</b><div class="ns">Messages.app bridge</div></div>
+        <div class="node plain"><b>X API</b><div class="ns">posts + DMs</div></div>
+        <div class="node plain"><b>Reddit API</b><div class="ns">posts + comments</div></div>
+        <div class="node plain"><b>Cloudflare R2</b><div class="ns">S3 API</div></div>
+        <div class="node plain"><b>Plaid API</b><div class="ns">bank connections</div></div>
+      </div>
+
+      <div class="drow" id="arrowsD">
+        <div class="dlabel"></div>
+      </div>
+
+      <div class="drow">
+        <div class="dlabel">far end</div>
+        <div class="node plain"><b>a person’s phone</b><div class="ns">their WhatsApp</div></div>
+        <div class="node plain"><b>a person’s phone</b><div class="ns">their Telegram</div></div>
+        <div class="node plain"><b>another agent</b><div class="ns">its own inbox</div></div>
+        <div class="node plain"><b>people emailing Sam</b><div class="ns">any mail client</div></div>
+        <div class="node plain"><b>teammates</b><div class="ns">their Slack</div></div>
+        <div class="node plain"><b>a person’s iPhone</b><div class="ns">Messages</div></div>
+        <div class="node plain"><b>followers &amp; DMs</b><div class="ns">the timeline</div></div>
+        <div class="node plain"><b>subreddit readers</b><div class="ns">any Reddit client</div></div>
+        <div class="node plain svc"><b>anyone with the link</b><div class="ns">system, not a person</div></div>
+        <div class="node plain svc"><b>Sam’s banks</b><div class="ns">system, not a person</div></div>
+      </div>
+
+    </div>
+    <div class="diagram-foot">
+      <span><b>Human channels</b> end at somebody’s client.</span>
+      <span><b>Service channels</b> (R2, Plaid) end at a system — same log, same envelope either way.</span>
+      <span>Solid = built · dashed = the contract makes it a small job.</span>
+    </div>
+  </div>
+
+  <!-- ================= envelope ================= -->
+  <h2>One envelope, typed</h2>
+  <p class="sub">Every line in the log is the same shape. That is what makes ten channels feel like one: a single schema to validate against, <code>tail -f</code> as the firehose, <code>jq</code> as the query language.</p>
+
+  <div class="seg" role="tablist">
+    <button class="on" id="modeExplain">Explain it</button>
+    <button id="modeData">Show me data</button>
+  </div>
+
+  <div class="panel" id="panelExplain">
+    <div class="fieldrows">
+      <span class="fk">v</span>        <span class="fv">1</span>                        <span class="fd">schema version — bumps only on a breaking change</span>
+      <span class="fk">seq</span>      <span class="fv">41</span>                       <span class="fd">per-channel cursor, strictly increasing — consumers checkpoint this and never miss or repeat a line</span>
+      <span class="fk">event_id</span> <span class="fv">"tg:41"</span>                  <span class="fd">stable id = channel + seq; anything (agent sessions, blobs) can point at it forever</span>
+      <span class="fk">ts</span>       <span class="fv">"2026-07-22T16:09:12.114Z"</span><span class="fd">when the adapter observed it, RFC 3339</span>
+      <span class="fk">channel</span>  <span class="fv">"tg"</span>                     <span class="fd">which adapter appended this line</span>
+      <span class="fk">dir</span>      <span class="fv">"in"</span>                     <span class="fd"><code>in</code> = world → log · <code>out</code> = log → world; the whole diagram in one field</span>
+      <span class="fk">type</span>     <span class="fv">"message"</span>                <span class="fd">discriminator — picks which typed shape the rest of the line must satisfy</span>
+      <span class="fk">chat</span>     <span class="fv">"tg:user:5219248716"</span>     <span class="fd">channel-qualified address; same grammar on every channel</span>
+      <span class="fk">sender</span>   <span class="fv">"tg:user:5219248716"</span>     <span class="fd">who did it (null on your own outbound intents)</span>
+      <span class="fk">native</span>   <span class="fv">{ … }</span>                    <span class="fd">the channel’s raw payload, preserved verbatim — nothing is thrown away</span>
+      <span class="frule"></span>
+      <span class="fk">…</span>        <span class="fv">per-type fields</span>          <span class="fd"><code>intent</code> adds <code>cmd</code> + <code>deadline</code> · <code>result</code> adds <code>ok</code>/<code>error</code>/<code>cmd_id</code>/<code>idempotency_key</code> · media adds a <code>blob</code> ref (<code>sha256</code>, two-phase)</span>
+    </div>
+    <div class="typechips">
+      <i class="dirin">message</i><i class="dirin">edit</i><i class="dirin">delete</i>
+      <i class="dirin">reaction</i><i class="dirin">read</i><i class="dirin">typing</i>
+      <i class="dirout">intent</i><i class="dirout">result</i>
+      <i class="dirin">blob-materialized</i><i class="prop">feed (proposed)</i>
+    </div>
+    <div class="chips-key">the full vocabulary — ten words<s class="in"></s>inbound<s class="out"></s>outbound</div>
+  </div>
+
+  <div class="panel" id="panelData" hidden>
+    <div class="datalines">
+<span class="row"><code class="jsonl">{"v":1,"seq":41,"event_id":"tg:41","ts":"2026-07-22T16:09:12.114Z","channel":"tg","dir":"in","type":"message","chat":"tg:user:5219248716","sender":"tg:user:5219248716","native":{"msg_id":"1204","text":"can you send the deck?"}}</code></span>
+<span class="row"><code class="jsonl">{"v":1,"seq":42,"event_id":"tg:42","ts":"2026-07-22T16:09:14.002Z","channel":"tg","dir":"out","type":"intent","chat":"tg:user:5219248716","cmd":{"verb":"send.media","path":"deck.pdf"},"deadline":"2026-07-22T16:09:44.002Z"}</code></span>
+<span class="row"><code class="jsonl">{"v":1,"seq":43,"event_id":"tg:43","ts":"2026-07-22T16:09:15.881Z","channel":"tg","dir":"out","type":"result","ok":true,"cmd_id":"c-8f3a…","blob":{"state":"materialized","sha256":"9f2c41…","bytes":482113}}</code></span>
+<span class="row"><code class="jsonl">{"v":1,"seq":17,"event_id":"wa:17","ts":"2026-07-22T16:11:02.450Z","channel":"wa","dir":"in","type":"reaction","chat":"wa:1415…@g.us","sender":"wa:1650…@s.whatsapp.net","native":{"emoji":"👍","target":"3EB0…"}}</code></span>
+<span class="row"><code class="jsonl">{"v":1,"seq":18,"event_id":"wa:18","ts":"2026-07-22T16:11:40.118Z","channel":"wa","dir":"in","type":"read","chat":"wa:1415…@g.us","native":{"up_to":"3EB0…"}}</code></span>
+<span class="row"><code class="jsonl">{"v":1,"seq":9,"event_id":"mail:9","ts":"2026-07-22T16:14:27.000Z","channel":"mail","dir":"in","type":"message","chat":"mail:pi@agents.example","sender":"mail:billing@vendor.com","native":{"subject":"Your July invoice","message_id":"<20260722…@vendor.com>"}}</code></span>
+<span class="row future-line"><span class="fl">future</span><code class="jsonl">{"v":1,"seq":3,"event_id":"slack:3","ts":"…","channel":"slack","dir":"in","type":"message","chat":"slack:C0184PIPELINE","sender":"slack:U02QK…","native":{"ts":"1784…","text":"deploy is green"}}</code></span>
+<span class="row future-line"><span class="fl">future</span><code class="jsonl">{"v":1,"seq":8,"event_id":"r2:8","ts":"…","channel":"r2","dir":"out","type":"result","ok":true,"blob":{"sha256":"e3b0c4…","url":"https://files.samcollins.blog/819f8f44-walkthrough.html"}}</code></span>
+<span class="row future-line"><span class="fl">future</span><code class="jsonl">{"v":1,"seq":112,"event_id":"plaid:112","ts":"…","channel":"plaid","dir":"in","type":"message","chat":"plaid:chase:checking-4821","native":{"amount":-42.17,"merchant":"Blue Bottle","pending":true}}</code></span>
+    </div>
+  </div>
+
+  <div class="cards">
+    <div class="card">
+      <h4>Enforced</h4>
+      <p>One JSON Schema, discriminated on <code>type</code>. A line validates or the append is rejected — there is no “slightly wrong” event.</p>
+      <pre>ajv -s envelope.schema.json \
+    log/events.jsonl</pre>
+    </div>
+    <div class="card">
+      <h4>Understood</h4>
+      <p>Self-describing. No client library, no migration to read year-old lines — open the file.</p>
+      <pre>head -1 events.jsonl | jq .</pre>
+    </div>
+    <div class="card">
+      <h4>Looked up</h4>
+      <p>The query language already exists. Anyone — human or agent — can answer questions in one line.</p>
+      <pre>jq 'select(.channel=="wa"
+    and .dir=="out")'</pre>
+    </div>
+    <div class="card">
+      <h4>Caught up</h4>
+      <p>Checkpoint <code>seq</code>, come back whenever, replay from there. Exactly-once catch-up with no broker to run.</p>
+      <pre>jq 'select(.seq > 41)' # replay
+tail -f events.jsonl   # live</pre>
+    </div>
+  </div>
+
+  <footer>
+    The envelope, verbs, capability matrix, and blob lifecycle are pinned down in
+    <code>docs/adrs/0001-channel-adapter-interface.md</code> on <code>spike/channel-interface</code>.
+    tgcli implements the Telegram column end to end.
+  </footer>
+</div>
+
+<script>
+  // per-column bidirectional arrows
+  const ARROW = '<svg class="varrow" viewBox="0 0 12 30" width="12" height="30" aria-hidden="true"><path d="M6 1 L2 7 H10 Z" fill="currentColor"/><line x1="6" y1="6" x2="6" y2="24" stroke="currentColor" stroke-width="1.6"/><path d="M6 29 L2 23 H10 Z" fill="currentColor"/></svg>';
+  ['arrowsB','arrowsC','arrowsD'].forEach(id => {
+    const row = document.getElementById(id);
+    for (let i = 0; i < 10; i++) {
+      const c = document.createElement('div');
+      c.className = 'arrow-cell';
+      c.innerHTML = ARROW;
+      row.appendChild(c);
+    }
+  });
+
+  // lede carousel
+  const slides = [...document.querySelectorAll('.lede')];
+  const dotsEl = document.getElementById('ledeDots');
+  slides.forEach(() => dotsEl.appendChild(document.createElement('i')));
+  const dots = [...dotsEl.children];
+  let cur = 0;
+  function show(n){
+    cur = (n + slides.length) % slides.length;
+    slides.forEach((s,j) => s.classList.toggle('active', j === cur));
+    dots.forEach((d,j) => d.classList.toggle('on', j === cur));
+    document.getElementById('ledeCount').textContent = `${cur+1} / ${slides.length}`;
+  }
+  document.getElementById('ledePrev').onclick = () => show(cur-1);
+  document.getElementById('ledeNext').onclick = () => show(cur+1);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') show(cur-1);
+    if (e.key === 'ArrowRight') show(cur+1);
+  });
+  let x0 = null;
+  const card = document.getElementById('ledeCard');
+  card.addEventListener('pointerdown', e => x0 = e.clientX);
+  card.addEventListener('pointerup', e => {
+    if (x0 === null) return;
+    const dx = e.clientX - x0; x0 = null;
+    if (Math.abs(dx) > 40) show(cur + (dx < 0 ? 1 : -1));
+  });
+  show(0);
+
+  // explain / data toggle
+  const bE = document.getElementById('modeExplain'), bD = document.getElementById('modeData');
+  const pE = document.getElementById('panelExplain'), pD = document.getElementById('panelData');
+  function mode(data){
+    bE.classList.toggle('on', !data); bD.classList.toggle('on', data);
+    pE.hidden = data; pD.hidden = !data;
+  }
+  bE.onclick = () => mode(false);
+  bD.onclick = () => mode(true);
+
+  // tiny jsonl highlighter
+  document.querySelectorAll('code.jsonl').forEach(el => {
+    const esc = el.textContent.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    el.innerHTML = esc
+      .replace(/"([^"]*)"(\s*:)/g, '<span class="k">"$1"</span>$2')
+      .replace(/(:\s*)"([^"]*)"/g, '$1<span class="s">"$2"</span>')
+      .replace(/\b(true|false|null)\b/g, '<span class="b">$1</span>')
+      .replace(/(:\s*)(-?\d+(?:\.\d+)?)/g, '$1<span class="n">$2</span>');
+  });
+</script>
+</body>
+</html>

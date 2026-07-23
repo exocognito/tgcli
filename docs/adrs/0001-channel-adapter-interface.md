@@ -4,6 +4,7 @@
 - **Date:** 2026-07-22
 - **Decider:** Sam
 - **Scope:** Design covers three channels — WhatsApp (wacli), Telegram (tgcli), agent-mail (email). Only tgcli (Telegram user-account) is implemented in this spike; wa/email are analyzed against their known reality.
+- **Visual companions:** [walkthrough](https://files.samcollins.blog/channel-interface-walkthrough.html) (section-by-section tour of this ADR) · [channel map](https://files.samcollins.blog/channel-map.html) (the whole machine: harness → log → adapters → wire → far end, plus the typed envelope). Stable URLs, overwritten in place on update; sources live in `docs/walkthroughs/`.
 
 ## Context
 

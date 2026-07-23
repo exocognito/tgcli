@@ -1,0 +1,693 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Channel-Adapter Interface — a visual walkthrough</title>
+<style>
+  :root {
+    --bg: #faf9f7; --panel: #ffffff; --ink: #1a2330; --muted: #5b6672;
+    --line: #e3e2dd; --code-bg: #f4f3ef;
+    --tg: #2196d3; --wa: #1fae54; --mail: #d97a10;
+    --iface: #7c5cff; --log: #0f766e; --bad: #c2413b;
+    --sans: -apple-system, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151a; --panel: #1a1f27; --ink: #e8eaee; --muted: #9aa4b0;
+      --line: #2a313b; --code-bg: #151a21;
+      --tg: #4db2e8; --wa: #3ec574; --mail: #e89b3d;
+      --iface: #a18bff; --log: #35b5a5; --bad: #e06a63;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 16px/1.65 var(--sans);
+    padding: 0 20px 90px;
+  }
+  main { max-width: 920px; margin: 0 auto; }
+  header.hero { padding: 64px 0 12px; }
+  .kicker {
+    font-size: 12.5px; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--iface); font-weight: 700;
+  }
+  h1 { font-size: clamp(30px, 5vw, 42px); line-height: 1.12; letter-spacing: -.02em; margin: 10px 0 14px; }
+  .lede { font-size: 18px; color: var(--muted); max-width: 46em; }
+  h2 {
+    font-size: 24px; letter-spacing: -.01em; margin: 72px 0 6px;
+    display: flex; align-items: baseline; gap: 12px;
+  }
+  h2 .no {
+    font: 700 13px/1 var(--mono); color: var(--iface);
+    border: 1.5px solid var(--iface); border-radius: 999px;
+    padding: 5px 9px; transform: translateY(-3px);
+  }
+  h3 { font-size: 17px; margin: 30px 0 8px; }
+  p { margin: 10px 0; max-width: 46em; }
+  p.wide { max-width: none; }
+  .figure {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    padding: 22px 22px 14px; margin: 20px 0;
+  }
+  .figure figcaption { font-size: 13.5px; color: var(--muted); padding-top: 10px; border-top: 1px dashed var(--line); margin-top: 12px; }
+  svg { width: 100%; height: auto; display: block; }
+  svg text { font-family: var(--sans); fill: var(--ink); }
+  svg .box { fill: var(--panel); stroke: var(--line); stroke-width: 1.4; rx: 8; }
+  svg .lbl { font-size: 13px; font-weight: 600; }
+  svg .sub { font-size: 10.5px; fill: var(--muted); font-weight: 400; }
+  svg .cap { font-size: 10.5px; fill: var(--muted); }
+  svg .mono { font-family: var(--mono); }
+  svg .flow { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+  code, pre { font-family: var(--mono); }
+  code { background: var(--code-bg); border-radius: 5px; padding: 1.5px 5px; font-size: .86em; }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px 16px; overflow-x: auto; font-size: 12.5px; line-height: 1.7;
+  }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  .k { color: var(--iface); }          /* json key */
+  .s { color: var(--log); }            /* string */
+  .n { color: var(--mail); }           /* number */
+  .d { color: var(--muted); }          /* punctuation / dim */
+  .hl { background: color-mix(in srgb, var(--iface) 14%, transparent); border-radius: 3px; padding: 0 2px; }
+  .pill {
+    display: inline-block; font: 600 12px/1 var(--mono); border-radius: 999px;
+    padding: 5px 10px; border: 1.5px solid; margin: 3px 4px 3px 0; white-space: nowrap;
+  }
+  .pill.in  { color: var(--log);  border-color: var(--log); }
+  .pill.out { color: var(--mail); border-color: var(--mail); }
+  .pill.sys { color: var(--muted); border-color: var(--line); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 18px 0; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--iface);
+    border-radius: 0 10px 10px 0; padding: 14px 16px;
+  }
+  .card.tg { border-left-color: var(--tg); }
+  .card.wa { border-left-color: var(--wa); }
+  .card.mail { border-left-color: var(--mail); }
+  .card b { display: block; margin-bottom: 4px; }
+  .card p { font-size: 14px; color: var(--muted); margin: 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  .tablewrap { overflow-x: auto; margin: 18px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  th, td { padding: 9px 13px; text-align: center; border-bottom: 1px solid var(--line); }
+  th { font-size: 12.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  td:first-child, th:first-child { text-align: left; font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  .yes { color: var(--wa); font-weight: 700; }
+  .no2 { color: var(--bad); opacity: .75; font-weight: 700; }
+  .note { font-size: 12px; color: var(--muted); display: block; font-weight: 400; }
+  .addr { font: 600 15px var(--mono); }
+  .addr .c1 { color: var(--iface); } .addr .c2 { color: var(--log); } .addr .c3 { color: var(--mail); }
+  .callout {
+    border-left: 4px solid var(--mail); background: color-mix(in srgb, var(--mail) 7%, var(--panel));
+    border-radius: 0 10px 10px 0; padding: 12px 16px; margin: 18px 0; font-size: 15px;
+  }
+  .callout.v { border-color: var(--iface); background: color-mix(in srgb, var(--iface) 7%, var(--panel)); }
+  .legend { list-style: none; padding: 0; margin: 14px 0 0; font-size: 14.5px; }
+  .legend li { display: flex; gap: 10px; margin: 7px 0; align-items: baseline; }
+  .num {
+    flex: none; font: 700 11px/1.9 var(--mono); width: 20px; height: 20px; text-align: center;
+    border-radius: 50%; background: var(--iface); color: #fff;
+  }
+  .twocol { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 700px) { .twocol { grid-template-columns: 1fr; } }
+  nav.toc {
+    margin: 26px 0 0; padding: 14px 18px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 12px; font-size: 14px;
+  }
+  nav.toc a { color: var(--ink); text-decoration: none; margin-right: 4px; }
+  nav.toc a:hover { color: var(--iface); }
+  nav.toc span { color: var(--line); margin: 0 6px; }
+  .chip { display:inline-block; font: 600 11.5px/1 var(--mono); padding: 4px 8px; border-radius: 6px; color:#fff; }
+  .chip.tg { background: var(--tg); } .chip.wa { background: var(--wa); } .chip.mail { background: var(--mail); }
+  footer { margin-top: 80px; font-size: 13.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 18px; }
+</style>
+</head>
+<body>
+<main>
+
+<header class="hero">
+  <div class="kicker">ADR 0001 · spike/channel-interface</div>
+  <h1>One interface, any channel</h1>
+  <p class="lede">How the agent&#8596;Sam messaging bridge stops caring whether it's talking over
+  WhatsApp, Telegram, or email — a visual tour of the channel-adapter design for first-time readers.</p>
+  <nav class="toc">
+    <a href="#problem">Problem</a><span>·</span>
+    <a href="#shape">Big picture</a><span>·</span>
+    <a href="#addressing">Addressing</a><span>·</span>
+    <a href="#log">Event log</a><span>·</span>
+    <a href="#caps">Capabilities</a><span>·</span>
+    <a href="#blobs">Blobs</a><span>·</span>
+    <a href="#sessions">Sessions</a><span>·</span>
+    <a href="#contract">Contract</a><span>·</span>
+    <a href="#stress">Stress tests</a><span>·</span>
+    <a href="#status">Status</a>
+  </nav>
+</header>
+
+<!-- ============================================================ -->
+<section id="problem">
+  <h2><span class="no">1</span>The problem</h2>
+  <p>Today the agent (waxo) is <em>hard-wired</em> to WhatsApp: it speaks wacli's private socket
+  protocol, uses WhatsApp JIDs as its only idea of "who", and WhatsApp message IDs as its only idea
+  of "which message". WhatsApp's device-linking rate limits make that a single point of pain — and
+  adding Telegram or email would mean teaching waxo a second and third private protocol.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 880 210" role="img" aria-label="Before and after architecture">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <!-- BEFORE -->
+      <text x="105" y="24" class="lbl" text-anchor="middle" fill="var(--bad)">BEFORE</text>
+      <rect x="30" y="40" width="150" height="42" class="box"/>
+      <text x="105" y="59" class="lbl" text-anchor="middle">waxo <tspan class="sub">(the agent)</tspan></text>
+      <text x="105" y="74" class="sub" text-anchor="middle">speaks wacli's private protocol</text>
+      <line x1="105" y1="82" x2="105" y2="118" class="flow" marker-end="url(#ar)"/>
+      <text x="112" y="104" class="cap">hard-wired</text>
+      <rect x="30" y="120" width="150" height="36" class="box" style="stroke: var(--wa)"/>
+      <text x="105" y="142" class="lbl" text-anchor="middle" fill="var(--wa)">wacli</text>
+      <line x1="105" y1="156" x2="105" y2="182" class="flow" marker-end="url(#ar)"/>
+      <text x="105" y="200" class="cap" text-anchor="middle">WhatsApp (rate-limited)</text>
+
+      <!-- divider -->
+      <line x1="240" y1="20" x2="240" y2="195" stroke="var(--line)" stroke-dasharray="4 5"/>
+
+      <!-- AFTER -->
+      <text x="580" y="24" class="lbl" text-anchor="middle" fill="var(--wa)">AFTER</text>
+      <rect x="460" y="36" width="240" height="40" class="box"/>
+      <text x="580" y="55" class="lbl" text-anchor="middle">waxo</text>
+      <text x="580" y="69" class="sub" text-anchor="middle">channel-agnostic, per-project channel choice</text>
+      <line x1="580" y1="76" x2="580" y2="96" class="flow" marker-end="url(#ar)"/>
+      <rect x="330" y="98" width="500" height="34" rx="8" fill="color-mix(in srgb, var(--iface) 10%, var(--panel))" stroke="var(--iface)" stroke-width="1.6"/>
+      <text x="580" y="119" class="lbl" text-anchor="middle" fill="var(--iface)">channel-adapter interface (one contract)</text>
+      <line x1="440" y1="132" x2="440" y2="150" class="flow" marker-end="url(#ar)"/>
+      <line x1="580" y1="132" x2="580" y2="150" class="flow" marker-end="url(#ar)"/>
+      <line x1="720" y1="132" x2="720" y2="150" class="flow" marker-end="url(#ar)"/>
+      <rect x="380" y="152" width="120" height="32" class="box" style="stroke: var(--wa)"/>
+      <text x="440" y="172" class="lbl" text-anchor="middle" fill="var(--wa)">wacli</text>
+      <rect x="520" y="152" width="120" height="32" class="box" style="stroke: var(--tg)"/>
+      <text x="580" y="172" class="lbl" text-anchor="middle" fill="var(--tg)">tgcli</text>
+      <rect x="660" y="152" width="120" height="32" class="box" style="stroke: var(--mail)"/>
+      <text x="720" y="172" class="lbl" text-anchor="middle" fill="var(--mail)">agentmail</text>
+      <text x="440" y="202" class="cap" text-anchor="middle">WhatsApp</text>
+      <text x="580" y="202" class="cap" text-anchor="middle">Telegram</text>
+      <text x="720" y="202" class="cap" text-anchor="middle">Email · future: iMessage, Slack…</text>
+    </svg>
+    <figcaption>Each channel CLI becomes an <b>adapter</b> conforming to one contract. The consumer
+    reads one log format and issues one command grammar; switching channels is configuration, not code.</figcaption>
+  </figure>
+
+  <p>The design covers three channels conceptually — WhatsApp, Telegram, and agent-mail — and the
+  spike <em>implements</em> it for Telegram (tgcli, user-account mode) as the proof.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="shape">
+  <h2><span class="no">2</span>The big picture: four pillars</h2>
+  <p>The whole interface is four ideas. Everything else is detail.</p>
+  <div class="cards">
+    <div class="card"><b>1 · Addressing</b><p>Channel-qualified addresses and opaque native message
+    IDs, plus one map that says "this is Sam, everywhere".</p></div>
+    <div class="card"><b>2 · Event log</b><p>One append-only JSONL file per channel. Everything that
+    happens — in or out — becomes a line with a sequence number.</p></div>
+    <div class="card"><b>3 · Capabilities</b><p>Channels differ. Each adapter declares what it can do;
+    what it can't returns a typed <code>unsupported</code> — never a silent no-op.</p></div>
+    <div class="card"><b>4 · Blob store</b><p>Media bytes never enter the log. Content-addressed by
+    sha256, fetched lazily in two phases.</p></div>
+  </div>
+  <p>A fifth piece — the <a href="#sessions">agent-sessions log</a> — is deliberately kept <em>outside</em>
+  the interface: it only points at log events by ID.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="addressing">
+  <h2><span class="no">3</span>Addressing — who and which message</h2>
+  <p>The hard part of multi-channel is identity. The rule: every address is
+  <b>channel-qualified</b>, and the part after the prefix is the channel's own identifier,
+  <b>verbatim, never normalized</b>.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 880 150" role="img" aria-label="Address anatomy">
+      <text x="440" y="42" text-anchor="middle" class="mono" style="font-size:26px; font-weight:700">
+        <tspan fill="var(--iface)">tg</tspan><tspan fill="var(--muted)">:</tspan><tspan fill="var(--log)">user</tspan><tspan fill="var(--muted)">:</tspan><tspan fill="var(--mail)">5211979817</tspan>
+      </text>
+      <path d="M320 56 v10 h50 v-6" class="flow"/>
+      <path d="M395 56 v10 h40 v-6" class="flow"/>
+      <path d="M480 56 v10 h75 v-6" class="flow"/>
+      <text x="345" y="88" text-anchor="middle" class="lbl" fill="var(--iface)">channel</text>
+      <text x="345" y="103" text-anchor="middle" class="sub">tg · wa · mail · …</text>
+      <text x="440" y="88" text-anchor="middle" class="lbl" fill="var(--log)">namespace</text>
+      <text x="440" y="103" text-anchor="middle" class="sub">user · chat · channel</text>
+      <text x="440" y="117" text-anchor="middle" class="sub">(Telegram's real peer kinds)</text>
+      <text x="560" y="88" text-anchor="middle" class="lbl" fill="var(--mail)">native id, verbatim</text>
+      <text x="560" y="103" text-anchor="middle" class="sub">whatever the channel uses</text>
+    </svg>
+    <figcaption>An address names a <b>conversation scope</b> (a chat), not a sub-thread. Telegram
+    forum topics and email threads ride along as fields on events, so a thread never mints a new
+    conversation identity.</figcaption>
+  </figure>
+
+  <div class="tablewrap"><table>
+    <tr><th>Channel</th><th style="text-align:left">Address examples</th><th style="text-align:left">Native message ID · unique within…</th></tr>
+    <tr><td><span class="chip tg">tg</span></td>
+        <td style="text-align:left"><span class="addr"><span class="c1">tg</span>:<span class="c2">user</span>:<span class="c3">5211979817</span></span> &nbsp; <span class="addr"><span class="c1">tg</span>:<span class="c2">channel</span>:<span class="c3">112233</span></span></td>
+        <td style="text-align:left"><code>"12873"</code> · <b>one chat</b></td></tr>
+    <tr><td><span class="chip wa">wa</span></td>
+        <td style="text-align:left"><span class="addr"><span class="c1">wa</span>:<span class="c3">15551234567@s.whatsapp.net</span></span></td>
+        <td style="text-align:left"><code>"3EB0C8F7A1B2"</code> · <b>one chat</b></td></tr>
+    <tr><td><span class="chip mail">mail</span></td>
+        <td style="text-align:left"><span class="addr"><span class="c1">mail</span>:<span class="c3">oscollins@gmail.com</span></span></td>
+        <td style="text-align:left"><code>"&lt;CAF+xyz@mail.gmail.com&gt;"</code> · <b>global</b></td></tr>
+  </table></div>
+
+  <p>Because uniqueness scope differs per channel, a full message reference is always the triple
+  <b>(channel, chat, native&nbsp;id)</b> — native IDs are opaque strings and are never compared
+  across channels.</p>
+
+  <p><b>And replies?</b> <code>reply_to</code> is <em>optional metadata, first-class when present</em>:
+  a message doesn't have to be a reply, so the interface never demands it — but when a channel says
+  "this was a reply to that", the event carries the target's native id (chat and channel are already
+  the event's context, so a bare id completes the triple). Channels whose native quoting wants more
+  than an id — a WhatsApp group quote needs the quoted <em>text and sender</em> too — reconstruct
+  that <b>adapter-side</b> from their own store: the consumer only ever says
+  <code>reply_to: "12873"</code>, never channel-specific quoting fields.</p>
+
+  <div class="callout v"><b>A subtle trap the design dodges:</b> Telegram supergroups are secretly
+  channels, and some updates (bulk deletes, bare pushes) can't tell you whether a channel is
+  "really" a group. So the address uses Telegram's true peer <em>namespace</em>
+  (<code>user</code>/<code>chat</code>/<code>channel</code>) — derivable from every update — instead of the
+  cosmetic group-vs-channel label, which would have given one chat two different addresses.</div>
+
+  <h3>"This is Sam, everywhere" — canonical contacts</h3>
+  <figure class="figure">
+    <svg viewBox="0 0 880 190" role="img" aria-label="Canonical contact mapping">
+      <defs>
+        <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <rect x="60" y="70" width="180" height="52" rx="10" fill="color-mix(in srgb, var(--iface) 10%, var(--panel))" stroke="var(--iface)" stroke-width="1.6"/>
+      <text x="150" y="92" class="lbl mono" text-anchor="middle" fill="var(--iface)">"sam"</text>
+      <text x="150" y="109" class="sub" text-anchor="middle">canonical handle · contacts.json</text>
+      <line x1="240" y1="82" x2="360" y2="46" class="flow" marker-end="url(#ar2)"/>
+      <line x1="240" y1="96" x2="360" y2="96" class="flow" marker-end="url(#ar2)"/>
+      <line x1="240" y1="110" x2="360" y2="146" class="flow" marker-end="url(#ar2)"/>
+      <rect x="365" y="28" width="300" height="34" class="box" style="stroke: var(--wa)"/>
+      <text x="380" y="49" class="mono" style="font-size:12.5px"><tspan fill="var(--wa)" font-weight="700">wa:</tspan>15551234567@s.whatsapp.net</text>
+      <rect x="365" y="79" width="300" height="34" class="box" style="stroke: var(--tg)"/>
+      <text x="380" y="100" class="mono" style="font-size:12.5px"><tspan fill="var(--tg)" font-weight="700">tg:</tspan>user:5211979817</text>
+      <rect x="365" y="130" width="300" height="34" class="box" style="stroke: var(--mail)"/>
+      <text x="380" y="151" class="mono" style="font-size:12.5px"><tspan fill="var(--mail)" font-weight="700">mail:</tspan>oscollins@gmail.com</text>
+      <text x="700" y="82" class="cap">resolved by the consumer</text>
+      <text x="700" y="97" class="cap">at send / receive time —</text>
+      <text x="700" y="112" class="cap">adapters never see "sam"</text>
+    </svg>
+    <figcaption>One hand-maintained map owned by the <b>consumer</b>, not the adapters. It's the
+    only place that knows the same human sits behind three addresses (WhatsApp even gives Sam two
+    JID forms — both are just entries here).</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ -->
+<section id="log">
+  <h2><span class="no">4</span>The unified event log</h2>
+  <p>Everything a channel observes becomes one line in one append-only file per channel:
+  <code>&lt;store&gt;/log/events.jsonl</code>. Inbound and outbound share the file — a
+  <code>dir</code> tag tells them apart. Nine event types cover the whole conversation surface:</p>
+
+  <p class="wide">
+    <span class="pill in">in · message</span>
+    <span class="pill in">in · edit</span>
+    <span class="pill in">in · delete</span>
+    <span class="pill in">in · reaction</span>
+    <span class="pill in">in · read-receipt</span>
+    <span class="pill in">in · typing</span>
+    <span class="pill out">out · intent</span>
+    <span class="pill out">out · result</span>
+    <span class="pill sys">blob-materialized</span>
+  </p>
+
+  <h3>Anatomy of one line</h3>
+  <figure class="figure">
+<pre><code>{
+  <span class="k">"v"</span>: <span class="n">1</span>,                                  <span class="d">// envelope schema version</span>
+  <span class="hl"><span class="k">"seq"</span>: <span class="n">101</span>, <span class="k">"event_id"</span>: <span class="s">"tg:101"</span></span>,       <span class="d">// ① the cursor</span>
+  <span class="k">"ts"</span>: <span class="s">"2026-07-22T09:14:07.221Z"</span>,
+  <span class="hl"><span class="k">"channel"</span>: <span class="s">"tg"</span>, <span class="k">"dir"</span>: <span class="s">"in"</span>, <span class="k">"type"</span>: <span class="s">"message"</span></span>,   <span class="d">// ② what happened</span>
+  <span class="hl"><span class="k">"chat"</span>: <span class="s">"tg:user:5211979817"</span>, <span class="k">"sender"</span>: <span class="s">"tg:user:5211979817"</span></span>, <span class="d">// ③ who</span>
+  <span class="hl"><span class="k">"native"</span>: { <span class="k">"chat_id"</span>: <span class="n">5211979817</span>, <span class="k">"msg_id"</span>: <span class="s">"12873"</span> }</span>,  <span class="d">// ④ channel's own IDs</span>
+  <span class="k">"text"</span>: <span class="s">"here's the doc"</span>, <span class="k">"reply_to"</span>: <span class="d">null</span>, <span class="k">"topic"</span>: <span class="d">null</span>,
+  <span class="hl"><span class="k">"blob"</span>: { <span class="k">"state"</span>: <span class="s">"referenced"</span>, <span class="k">"kind"</span>: <span class="s">"document"</span>, <span class="d">…</span> }</span>  <span class="d">// ⑤ media by reference</span>
+}</code></pre>
+    <ul class="legend">
+      <li><span class="num">1</span><span><b>seq</b> is a per-channel, strictly monotonic counter assigned at
+      append. <code>event_id</code> = <code>channel:seq</code> — a stable name other systems can point at.</span></li>
+      <li><span class="num">2</span><span>Every event self-describes: which channel, which direction, which of the nine types.</span></li>
+      <li><span class="num">3</span><span>Channel-qualified addresses from §3 — the consumer maps them to "sam" via contacts.json.</span></li>
+      <li><span class="num">4</span><span>The channel's raw identifiers, opaque and untouched — everything needed to act on this message natively.</span></li>
+      <li><span class="num">5</span><span>Never bytes — just a reference. See <a href="#blobs">blobs</a>.</span></li>
+    </ul>
+  </figure>
+
+  <h3>Inbound: how a message becomes a line</h3>
+  <figure class="figure">
+    <svg viewBox="0 0 880 120" role="img" aria-label="Inbound flow">
+      <defs>
+        <marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <rect x="20" y="34" width="140" height="46" class="box" style="stroke: var(--tg)"/>
+      <text x="90" y="55" class="lbl" text-anchor="middle" fill="var(--tg)">Telegram</text>
+      <text x="90" y="70" class="sub" text-anchor="middle">pushes an update</text>
+      <line x1="160" y1="57" x2="235" y2="57" class="flow" marker-end="url(#ar3)"/>
+      <rect x="240" y="34" width="170" height="46" class="box"/>
+      <text x="325" y="55" class="lbl" text-anchor="middle">tgcli daemon</text>
+      <text x="325" y="70" class="sub" text-anchor="middle">normalizes to the envelope</text>
+      <line x1="410" y1="57" x2="485" y2="57" class="flow" marker-end="url(#ar3)"/>
+      <text x="447" y="46" class="cap" text-anchor="middle">append</text>
+      <text x="447" y="74" class="cap mono" text-anchor="middle">seq++</text>
+      <rect x="490" y="34" width="180" height="46" rx="8" fill="color-mix(in srgb, var(--log) 9%, var(--panel))" stroke="var(--log)" stroke-width="1.6"/>
+      <text x="580" y="55" class="lbl mono" text-anchor="middle" fill="var(--log)">events.jsonl</text>
+      <text x="580" y="70" class="sub" text-anchor="middle">append-only, per channel</text>
+      <line x1="670" y1="57" x2="745" y2="57" class="flow" marker-end="url(#ar3)"/>
+      <text x="707" y="46" class="cap" text-anchor="middle">reads</text>
+      <text x="707" y="74" class="cap mono" text-anchor="middle">seq &gt; ckpt</text>
+      <rect x="750" y="34" width="110" height="46" class="box" style="stroke: var(--iface)"/>
+      <text x="805" y="55" class="lbl" text-anchor="middle" fill="var(--iface)">consumer</text>
+      <text x="805" y="70" class="sub" text-anchor="middle">(waxo)</text>
+    </svg>
+    <figcaption>The consumer remembers one number per channel — the last <code>seq</code> it processed.
+    Catch-up after downtime is "give me every line above my checkpoint": <b>exactly-once</b>, with no
+    channel-specific logic. (Concurrent writers — daemon and one-shot commands — serialize on a file
+    lock; a line torn by a crash is healed and skipped, never re-numbered.)</figcaption>
+  </figure>
+
+  <h3>Outbound: intent → result, with safe retries and a deadline</h3>
+  <p>Sending is two events, bracketing the network call. The command carries an
+  <b>idempotency key</b> — if the adapter already has an <code>ok:true</code> result for that key, it
+  re-emits the receipt instead of sending again — and a <b>timeout</b> (default 30&nbsp;s), recorded
+  on the intent as an absolute <code>deadline</code>. That makes silence self-interpreting: an intent
+  past its deadline with no result <em>is</em> failed-unknown, even if the adapter died before it
+  could say so. <b>Absence of a result defaults to not-ok.</b></p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 880 240" role="img" aria-label="Outbound sequence">
+      <defs>
+        <marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <!-- lifelines -->
+      <text x="120" y="26" class="lbl" text-anchor="middle" fill="var(--iface)">consumer</text>
+      <text x="440" y="26" class="lbl" text-anchor="middle">adapter + log</text>
+      <text x="770" y="26" class="lbl" text-anchor="middle" fill="var(--tg)">Telegram</text>
+      <line x1="120" y1="36" x2="120" y2="225" stroke="var(--line)" stroke-width="1.5"/>
+      <line x1="440" y1="36" x2="440" y2="225" stroke="var(--line)" stroke-width="1.5"/>
+      <line x1="770" y1="36" x2="770" y2="225" stroke="var(--line)" stroke-width="1.5"/>
+      <!-- 1 command -->
+      <line x1="120" y1="58" x2="435" y2="58" class="flow" marker-end="url(#ar4)"/>
+      <text x="277" y="49" class="cap mono" text-anchor="middle">① {verb:"send.text", idempotency_key:"k1", timeout_ms:30000}</text>
+      <!-- 2 intent -->
+      <rect x="448" y="74" width="304" height="24" rx="6" fill="color-mix(in srgb, var(--mail) 12%, var(--panel))" stroke="var(--mail)"/>
+      <text x="600" y="90" class="cap mono" text-anchor="middle">② append intent (seq 106, deadline = now+30s)</text>
+      <!-- 3 network -->
+      <line x1="440" y1="122" x2="765" y2="122" class="flow" marker-end="url(#ar4)"/>
+      <text x="600" y="113" class="cap" text-anchor="middle">③ network send</text>
+      <line x1="765" y1="144" x2="445" y2="144" class="flow" marker-end="url(#ar4)"/>
+      <text x="600" y="160" class="cap mono" text-anchor="middle">msg_id 12881</text>
+      <!-- 4 result -->
+      <rect x="448" y="172" width="304" height="24" rx="6" fill="color-mix(in srgb, var(--mail) 12%, var(--panel))" stroke="var(--mail)"/>
+      <text x="600" y="188" class="cap mono" text-anchor="middle">④ append result (seq 107) — ok + native id</text>
+      <!-- 5 receipt -->
+      <line x1="440" y1="214" x2="125" y2="214" class="flow" marker-end="url(#ar4)"/>
+      <text x="277" y="206" class="cap" text-anchor="middle">⑤ receipt line (also printed to stdout)</text>
+    </svg>
+    <figcaption>Retry with the same key later? The adapter finds the seq-107 result and replays it —
+    no step ③. On failure the result is <code>ok:false</code> with a typed error
+    (<code>unsupported</code> / <code>bad_address</code> / <code>send_failed</code> /
+    <code>timeout</code> …). If step ③ hangs, the adapter's own timer fires and appends a
+    <code>timeout</code> result ("outcome unknown — the send may still land; if it does, the channel's
+    echo shows up as an ordinary out-message event"). If the adapter crashes outright, the deadline on
+    the intent lets any reader — or a sweeper — draw the same conclusion mechanically. Honest limit,
+    stated in the ADR: a crash exactly between ③ and ④ can still double-send on retry — only email's
+    global Message-IDs could close that gap.</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ -->
+<section id="caps">
+  <h2><span class="no">5</span>Capabilities — channels are not uniform</h2>
+  <p>An email can't be edited; a Telegram bot can't see read receipts; only bots get inline buttons.
+  Pretending otherwise breeds silent bugs. So every adapter ships a machine-readable descriptor
+  (<code>tgcli capabilities</code>), and calling a verb the channel can't do returns a typed
+  <code>unsupported</code> result — <b>never a silent no-op</b>.</p>
+
+  <div class="tablewrap"><table>
+    <tr><th>Verb</th><th><span class="chip tg">tg user</span></th><th><span class="chip tg">tg bot</span></th><th><span class="chip wa">wa</span></th><th><span class="chip mail">email</span></th></tr>
+    <tr><td>send text</td><td class="yes">✓</td><td class="yes">✓<span class="note">only after user taps Start</span></td><td class="yes">✓</td><td class="yes">✓</td></tr>
+    <tr><td>send media</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓<span class="note">attachment</span></td></tr>
+    <tr><td>quoted reply</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓<span class="note">In-Reply-To</span></td></tr>
+    <tr><td>react</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="no2">✗</td></tr>
+    <tr><td>edit</td><td class="yes">✓</td><td class="yes">✓<span class="note">~48 h</span></td><td class="yes">✓<span class="note">~15 min</span></td><td class="no2">✗<span class="note">immutable</span></td></tr>
+    <tr><td>delete</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="no2">✗</td></tr>
+    <tr><td>typing indicator</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="no2">✗</td></tr>
+    <tr><td>mark read</td><td class="yes">✓</td><td class="no2">✗</td><td class="yes">✓</td><td class="no2">✗</td></tr>
+    <tr><td>see read receipts</td><td class="yes">✓</td><td class="no2">✗</td><td class="yes">✓</td><td class="no2">✗</td></tr>
+    <tr><td>inline buttons</td><td class="no2">✗</td><td class="yes">✓<span class="note">bot superpower</span></td><td class="no2">✗</td><td class="no2">✗</td></tr>
+    <tr><td>read history / backfill</td><td class="yes">✓</td><td class="no2">✗</td><td class="yes">✓</td><td class="yes">✓<span class="note">IMAP</span></td></tr>
+    <tr><td>initiate a DM</td><td class="yes">✓</td><td class="no2">✗<span class="note">user must Start first</span></td><td class="yes">✓</td><td class="yes">✓</td></tr>
+  </table></div>
+
+  <p>Reading the columns tells the strategy: <b>tg user</b> mode is the near-perfect WhatsApp
+  replacement (built in this spike); <b>tg bot</b> mode trades history, receipts, and DM-initiation
+  for inline buttons (deferred — same daemon loop, different descriptor, so the interface already
+  expresses it).</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="blobs">
+  <h2><span class="no">6</span>Blobs — media without bytes in the log</h2>
+  <p>The log stays small and greppable because media travels by reference. A blob is named by its
+  content — <code>sha256:&lt;hex&gt;</code> — so the same photo arriving on two channels is stored once.
+  Resolution is <b>two-phase</b>: ingest never waits on a download.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 880 265" role="img" aria-label="Two-phase blob resolution">
+      <defs>
+        <marker id="ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <!-- phase labels -->
+      <text x="20" y="26" class="lbl" fill="var(--log)">PHASE 1 · at ingest (instant)</text>
+      <rect x="20" y="40" width="400" height="74" class="box" style="stroke: var(--log)"/>
+      <text x="36" y="63" class="mono" style="font-size:12px"><tspan fill="var(--muted)">event tg:101 · message ·</tspan> <tspan class="k">blob:</tspan></text>
+      <text x="36" y="81" class="mono" style="font-size:12px">{ <tspan class="k">state:</tspan><tspan fill="var(--mail)" font-weight="700">"referenced"</tspan>, <tspan class="k">kind:</tspan><tspan class="s">"document"</tspan>,</text>
+      <text x="52" y="99" class="mono" style="font-size:12px"><tspan class="k">native:</tspan>{chat_id, msg_id} }  <tspan fill="var(--muted)">← no hash yet</tspan></text>
+
+      <line x1="220" y1="114" x2="220" y2="152" class="flow" marker-end="url(#ar5)"/>
+      <text x="232" y="138" class="cap">later: <tspan class="mono">tgcli blobs resolve</tspan> — download → hash → store</text>
+
+      <text x="20" y="176" class="lbl" fill="var(--iface)">PHASE 2 · materialized</text>
+      <rect x="20" y="188" width="400" height="60" class="box" style="stroke: var(--iface)"/>
+      <text x="36" y="211" class="mono" style="font-size:12px"><tspan fill="var(--muted)">event tg:108 · blob-materialized ·</tspan> <tspan class="k">source_event:</tspan><tspan class="s">"tg:101"</tspan></text>
+      <text x="36" y="229" class="mono" style="font-size:12px">{ <tspan class="k">state:</tspan><tspan fill="var(--iface)" font-weight="700">"materialized"</tspan>, <tspan class="k">sha256:</tspan><tspan class="s">"9f2b0c…"</tspan>, <tspan class="k">bytes</tspan>, <tspan class="k">mime</tspan> }</text>
+
+      <!-- right side: stores -->
+      <line x1="420" y1="218" x2="470" y2="218" class="flow" marker-end="url(#ar5)"/>
+      <rect x="475" y="150" width="385" height="56" class="box"/>
+      <text x="491" y="172" class="lbl">Content-addressed store (CAS)</text>
+      <text x="491" y="190" class="mono" style="font-size:12px" fill="var(--muted)">blobs/sha256/9f2b0c…  <tspan fill="var(--ink)">← one copy, immutable</tspan></text>
+      <rect x="475" y="216" width="385" height="42" class="box"/>
+      <text x="491" y="242" class="mono" style="font-size:12px"><tspan class="lbl" style="font-size:12px">index.jsonl</tspan>  <tspan fill="var(--muted)">sha → {bytes, mime, sources:[tg:101, …]}</tspan></text>
+      <!-- appended note -->
+      <text x="475" y="66" class="cap">The original line is never rewritten —</text>
+      <text x="475" y="82" class="cap">phase 2 is a <tspan class="mono">blob-materialized</tspan> event that</text>
+      <text x="475" y="98" class="cap">points back via <tspan class="mono">source_event</tspan>. Append-only holds.</text>
+    </svg>
+    <figcaption>Same blob, many references: each new sighting just adds a source to the index.
+    Outbound files are hashed into the CAS <em>at send time</em> (born materialized). The eventual
+    physical home is R2 (<code>files.samcollins.blog/blob/&lt;sha256&gt;</code>); the spike refines Sam's
+    original shape by making upload a separate step so adapters never need R2 credentials.</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ -->
+<section id="sessions">
+  <h2><span class="no">7</span>Agent-sessions log — a pointer, not a pillar</h2>
+  <p>Sam's fourth pillar, kept deliberately <em>outside</em> the adapter contract. Agent sessions
+  append their own JSONL, and reference conversation events purely by <code>event_id</code>:</p>
+  <pre><code>{<span class="k">"ts"</span>:<span class="s">"…"</span>, <span class="k">"session"</span>:<span class="s">"waxo-2026-07-22a"</span>, <span class="k">"kind"</span>:<span class="s">"handled"</span>, <span class="k">"events"</span>:[<span class="s">"tg:101"</span>,<span class="s">"tg:107"</span>], <span class="k">"note"</span>:<span class="s">"Sam sent doc; acked"</span>}</code></pre>
+  <p>Because <code>tg:101</code> is stable forever, a future miner can join "what the agent did" to
+  "what was said" — without the adapters ever knowing sessions exist. The miner itself is out of scope.</p>
+</section>
+
+<!-- ============================================================ -->
+<section id="contract">
+  <h2><span class="no">8</span>The adapter contract — four obligations</h2>
+  <p>To be a channel adapter, a CLI must do exactly four things:</p>
+  <div class="cards">
+    <div class="card"><b>a · Append events</b><p>Everything observed, in or out, as envelope lines in its <code>events.jsonl</code>.</p></div>
+    <div class="card"><b>b · Accept commands</b><p>The JSON grammar — <code>send.text</code>, <code>send.media</code>, <code>react</code>, <code>edit</code>, <code>delete</code>, <code>read</code>, <code>typing</code>, <code>send.buttons</code> — answering each with a result line.</p></div>
+    <div class="card"><b>c · Declare capabilities</b><p>The descriptor from §5, so consumers can plan around what's possible.</p></div>
+    <div class="card"><b>d · Resolve blobs</b><p>Flip <code>referenced → materialized</code> on demand.</p></div>
+  </div>
+  <div class="callout"><b>Transport-agnostic by construction.</b> Today tgcli is a one-shot CLI plus
+  a stdout-streaming daemon; wacli is a long-lived unix-socket daemon. Both satisfy the contract,
+  because the contract is <em>files + command JSON</em>, not a transport: the log file is the source
+  of truth (a stream is just a mirror of appended lines), and commands may arrive via argv, stdin,
+  or a socket. <code>seq</code> checkpointing works identically either way.</div>
+</section>
+
+<!-- ============================================================ -->
+<section id="stress">
+  <h2><span class="no">9</span>Stress tests — streams, screens, and our own app</h2>
+  <p>Does the abstraction survive channels that aren't chat apps? Three deliberately hard cases,
+  analyzed in the ADR (none built yet). The short answer: the four pillars hold; what changes is the
+  capability descriptor, never the architecture.</p>
+
+  <h3>Realtime audio (gpt-realtime duplex) &amp; video calls (Zoom / Meet)</h3>
+  <p>The trick is recognizing what the log <em>is</em>: the <b>record and control plane</b> — it was
+  never the transport. Latency-critical media takes the same exit the design already built for blob
+  bytes: out-of-band, referenced from the log, never in it.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 880 290" role="img" aria-label="Realtime call: media plane vs record plane">
+      <defs>
+        <marker id="ar7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <!-- endpoints -->
+      <rect x="20" y="66" width="130" height="52" class="box" style="stroke: var(--iface)"/>
+      <text x="85" y="88" class="lbl" text-anchor="middle" fill="var(--iface)">Sam</text>
+      <text x="85" y="104" class="sub" text-anchor="middle">voice:user:sam</text>
+      <rect x="730" y="66" width="130" height="52" class="box"/>
+      <text x="795" y="88" class="lbl" text-anchor="middle">agent</text>
+      <text x="795" y="104" class="sub" text-anchor="middle">duplex session</text>
+      <!-- media plane -->
+      <rect x="170" y="30" width="540" height="52" rx="10" fill="none" stroke="var(--tg)" stroke-width="1.6" stroke-dasharray="6 5"/>
+      <text x="440" y="52" class="lbl" text-anchor="middle" fill="var(--tg)">media plane · duplex audio over websocket</text>
+      <text x="440" y="70" class="sub" text-anchor="middle">latency-critical bytes — never touch the log (same rule as blob bytes)</text>
+      <line x1="150" y1="80" x2="168" y2="66" class="flow"/>
+      <line x1="712" y1="66" x2="730" y2="80" class="flow"/>
+      <!-- record plane -->
+      <line x1="85" y1="118" x2="85" y2="152" class="flow" marker-end="url(#ar7)"/>
+      <line x1="795" y1="118" x2="795" y2="152" class="flow" marker-end="url(#ar7)"/>
+      <text x="97" y="140" class="cap">finalized utterances only</text>
+      <rect x="20" y="156" width="840" height="118" rx="10" fill="color-mix(in srgb, var(--log) 7%, var(--panel))" stroke="var(--log)" stroke-width="1.6"/>
+      <text x="36" y="178" class="lbl" fill="var(--log)">record plane · events.jsonl</text>
+      <text x="36" y="200" class="mono" style="font-size:11.5px">{type:<tspan class="s">"feed"</tspan>, phase:<tspan fill="var(--tg)" font-weight="700">"started"</tspan>, url:<tspan class="s">"wss://…/join"</tspan>, thread:<tspan class="s">"call-7"</tspan>}  <tspan fill="var(--muted)">← attach / rejoin while live</tspan></text>
+      <text x="36" y="218" class="mono" style="font-size:11.5px">{type:<tspan class="s">"message"</tspan>, dir:<tspan class="s">"in"</tspan>,  text:<tspan class="s">"can you move my 3pm?"</tspan>, thread:<tspan class="s">"call-7"</tspan>}</text>
+      <text x="36" y="236" class="mono" style="font-size:11.5px">{type:<tspan class="s">"message"</tspan>, dir:<tspan class="s">"out"</tspan>, text:<tspan class="s">"done — moved to 4pm"</tspan>,  thread:<tspan class="s">"call-7"</tspan>}  ·  {type:<tspan class="s">"feed"</tspan>, phase:<tspan fill="var(--bad)" font-weight="700">"ended"</tspan>}</text>
+      <text x="36" y="254" class="mono" style="font-size:11.5px">{type:<tspan class="s">"blob-materialized"</tspan>, blob:{kind:<tspan class="s">"recording"</tspan>, sha256:<tspan class="s">"9f2b…"</tspan>, url:<tspan class="s">"…/blob/9f2b…"</tspan>}}  <tspan fill="var(--muted)">← replay async</tspan></text>
+    </svg>
+    <figcaption>A call is a <b>thread</b> on a stable address (<code>voice:user:sam</code>) — exactly
+    how forum topics and email threads already work. The <code>feed</code> event is the log's one hook
+    into the media plane, and it splits from blobs on <b>finality</b>: a live stream can't be
+    content-hashed, so its <b>URL is its identity</b> — joinable, mutable, dead when the feed ends
+    (drop off the call → catch up the log → a <code>started</code> feed with no <code>ended</code>
+    means rejoin here). A finished recording gets a sha256, so its <b>hash is its identity</b> and the
+    URL is just a location — hash what's finished, stream what isn't (a growing file is served by the
+    feed until final). Video calls are the same shape via a meeting-bot adapter — join/leave, in-call
+    chat as plain messages, per-participant transcripts, sparse capabilities. <code>feed</code> and a
+    <code>call.start</code> verb are additive vocabulary, deferred to formalization.</figcaption>
+  </figure>
+
+  <h3>React Native — our own app as a channel</h3>
+  <p>The degenerate case, and the most fun one: when we own both endpoints, the "network" is ours,
+  so native events <em>are</em> envelopes and the adapter collapses toward the identity function.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 880 190" role="img" aria-label="React Native thin client">
+      <defs>
+        <marker id="ar8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <!-- phone -->
+      <rect x="30" y="30" width="200" height="130" rx="14" class="box" style="stroke: var(--iface); stroke-width: 2"/>
+      <text x="130" y="56" class="lbl" text-anchor="middle" fill="var(--iface)">React Native app</text>
+      <text x="130" y="72" class="sub" text-anchor="middle">app:user:sam · thin client</text>
+      <rect x="48" y="84" width="164" height="20" rx="6" fill="color-mix(in srgb, var(--log) 10%, var(--panel))" stroke="var(--line)"/>
+      <text x="56" y="98" class="cap mono">tg:101 "here's the doc"</text>
+      <rect x="70" y="110" width="142" height="20" rx="6" fill="color-mix(in srgb, var(--iface) 10%, var(--panel))" stroke="var(--line)"/>
+      <text x="78" y="124" class="cap mono">tg:107 "got it ✓✓"</text>
+      <text x="130" y="150" class="sub" text-anchor="middle">UI = rendered envelopes, nothing more</text>
+      <!-- arrows -->
+      <line x1="230" y1="75" x2="360" y2="75" class="flow" marker-start="url(#ar8)"/>
+      <text x="295" y="66" class="cap" text-anchor="middle">render a windowed</text>
+      <text x="295" y="90" class="cap" text-anchor="middle">tail of the log</text>
+      <line x1="230" y1="125" x2="360" y2="125" class="flow" marker-end="url(#ar8)"/>
+      <text x="295" y="116" class="cap" text-anchor="middle">send = same</text>
+      <text x="295" y="140" class="cap" text-anchor="middle">command grammar</text>
+      <!-- log -->
+      <rect x="365" y="55" width="190" height="86" rx="10" fill="color-mix(in srgb, var(--log) 8%, var(--panel))" stroke="var(--log)" stroke-width="1.6"/>
+      <text x="460" y="90" class="lbl mono" text-anchor="middle" fill="var(--log)">events.jsonl</text>
+      <text x="460" y="108" class="sub" text-anchor="middle">+ command grammar</text>
+      <!-- adapter ≈ identity -->
+      <line x1="555" y1="98" x2="660" y2="98" class="flow" marker-end="url(#ar8)" marker-start="url(#ar8)"/>
+      <text x="607" y="88" class="cap" text-anchor="middle">adapter ≈ identity</text>
+      <rect x="665" y="55" width="195" height="86" class="box"/>
+      <text x="762" y="86" class="lbl" text-anchor="middle">agent (waxo)</text>
+      <text x="762" y="104" class="sub" text-anchor="middle">reads seq &gt; checkpoint,</text>
+      <text x="762" y="119" class="sub" text-anchor="middle">replies via op commands</text>
+    </svg>
+    <figcaption>Two properties fall out. <b>Capabilities become a product decision</b> — this is the
+    first channel where the ✓/✗ column is chosen, not imposed (rich buttons, structured cards: all
+    declarable). And it's a <b>forcing function on the schema</b>: if a great chat UX can be rendered
+    from envelopes alone, the envelope is complete — anything the app needs that isn't in an envelope
+    is a schema gap caught early, before a third-party channel hits it.</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ -->
+<section id="status">
+  <h2><span class="no">10</span>What the spike proved, and what's next</h2>
+  <p>tgcli now implements the full contract for Telegram user-account mode: the daemon writes
+  envelopes (including inbound <b>reactions, read receipts, and typing</b> — surfaced from raw
+  MTProto updates), <code>tgcli op</code> speaks the command grammar with idempotent replay,
+  <code>tgcli capabilities</code> ships the descriptor, <code>tgcli blobs resolve</code> does phase 2,
+  and an e2e script demonstrates receive → log → reply on an isolated store
+  (<code>~/.tgcli-spike</code>). Build clean, 23/23 tests green. The one thing needing Sam: a
+  one-time phone login before the live end-to-end run.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 880 96" role="img" aria-label="Review gate">
+      <defs>
+        <marker id="ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <rect x="20" y="26" width="150" height="44" class="box" style="stroke: var(--wa)"/>
+      <text x="95" y="46" class="lbl" text-anchor="middle">this spike</text>
+      <text x="95" y="61" class="sub" text-anchor="middle">design + tgcli proof</text>
+      <line x1="170" y1="48" x2="255" y2="48" class="flow" marker-end="url(#ar6)"/>
+      <rect x="260" y="26" width="180" height="44" rx="8" fill="color-mix(in srgb, var(--mail) 10%, var(--panel))" stroke="var(--mail)" stroke-width="1.6"/>
+      <text x="350" y="46" class="lbl" text-anchor="middle" fill="var(--mail)">review gate · Sam</text>
+      <text x="350" y="61" class="sub" text-anchor="middle">kill or rebuild tgcli?</text>
+      <line x1="440" y1="48" x2="525" y2="48" class="flow" marker-end="url(#ar6)"/>
+      <rect x="530" y="26" width="330" height="44" class="box" style="stroke: var(--iface)"/>
+      <text x="695" y="46" class="lbl" text-anchor="middle" fill="var(--iface)">if kept: formalize the spec</text>
+      <text x="695" y="61" class="sub" text-anchor="middle">retrofit wacli · add agentmail · bot mode</text>
+    </svg>
+    <figcaption>Nothing downstream is prejudged: the spike is deletable by design, and the ADR
+    records the decision points rather than assuming them.</figcaption>
+  </figure>
+</section>
+
+<footer>
+  Source of truth: <code>docs/adrs/0001-channel-adapter-interface.md</code> on branch
+  <code>spike/channel-interface</code> · implementation in <code>src/eventlog.rs</code>,
+  <code>src/blobs.rs</code>, <code>src/cmd/{op,capabilities,blobs,daemon}.rs</code> ·
+  demo: <code>scripts/spike-e2e.sh</code>
+</footer>
+
+</main>
+</body>
+</html>
