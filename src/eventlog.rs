@@ -190,6 +190,48 @@ pub fn parse_tg_address(addr: &str) -> Result<(&str, i64)> {
     }, id))
 }
 
+/// Build a kind-qualified grammers `PeerId` from a parsed `(kind, bare_id)`.
+///
+/// This is the resolver the outbound `op` path needs: the same bare numeric id
+/// denotes three *different* peers depending on kind (`PeerId::user(123)`,
+/// `chat(123)`, `channel(123)` are distinct, disjoint-by-construction i64s that
+/// all report `bare_id() == 123`). Resolving on the bare id alone — as the spike
+/// currently does in `App::resolve_peer_ref` (`peer.id().bare_id() == chat_id`)
+/// — can therefore land in the WRONG conversation when ids collide across kinds.
+/// The real build must carry the kind through to here and match on the full
+/// `PeerId`, not the bare id.
+///
+/// Grammers' `PeerId::{user,chat,channel}` constructors *panic* on out-of-range
+/// input. `op` addresses are untrusted, so we range-check first (mirroring
+/// core.telegram.org/api/bots/ids) and return a typed error instead — this also
+/// closes the sibling "range-check native ids" finding at the address boundary.
+#[allow(dead_code)] // de-risk helper: proven by tests; wired into resolve in the real build
+pub fn to_peer_id(kind: &str, bare_id: i64) -> Result<PeerId> {
+    match kind {
+        "user" => {
+            if !(1..=0xff_ffff_ffff).contains(&bare_id) {
+                anyhow::bail!("user id {bare_id} out of range");
+            }
+            Ok(PeerId::user(bare_id))
+        }
+        "chat" => {
+            if !(1..=999_999_999_999).contains(&bare_id) {
+                anyhow::bail!("chat id {bare_id} out of range");
+            }
+            Ok(PeerId::chat(bare_id))
+        }
+        "channel" => {
+            if !((1..=997_852_516_352).contains(&bare_id)
+                || (1_002_147_483_649..=3_000_000_000_000).contains(&bare_id))
+            {
+                anyhow::bail!("channel id {bare_id} out of range");
+            }
+            Ok(PeerId::channel(bare_id))
+        }
+        other => anyhow::bail!("unknown peer kind {other:?} (expected user|chat|channel)"),
+    }
+}
+
 /// Blob-ref (state "referenced") for inbound media, per ADR 0001 §4. The
 /// native handle (chat_id + msg_id) is what the resolver needs to re-fetch;
 /// mime/filename/bytes are best-effort hints.
@@ -307,6 +349,63 @@ mod tests {
         let found = log.find_ok_result("k1").unwrap().unwrap();
         assert_eq!(found["native"]["msg_id"], "5");
         assert!(log.find_ok_result("other").unwrap().is_none());
+    }
+
+    /// De-risk #3, item 1 (peer-kind resolution through `op`).
+    ///
+    /// Proves the property the real resolver depends on: `(kind, bare_id)` maps
+    /// to a UNIQUE grammers `PeerId`, so the same bare numeric id across kinds is
+    /// disambiguated structurally — and demonstrates that the spike's current
+    /// bare-id matching lands in the wrong conversation, while full-`PeerId`
+    /// matching (what `to_peer_id` feeds) resolves correctly. No network.
+    #[test]
+    fn peer_kind_disambiguates_colliding_bare_ids() {
+        let user = to_peer_id("user", 123).unwrap();
+        let chat = to_peer_id("chat", 123).unwrap();
+        let channel = to_peer_id("channel", 123).unwrap();
+
+        // Same bare id, three distinct peers (disjoint-by-construction i64s).
+        assert_eq!(user.bare_id(), 123);
+        assert_eq!(chat.bare_id(), 123);
+        assert_eq!(channel.bare_id(), 123);
+        assert_ne!(user.bot_api_dialog_id(), chat.bot_api_dialog_id());
+        assert_ne!(chat.bot_api_dialog_id(), channel.bot_api_dialog_id());
+        assert_ne!(user.bot_api_dialog_id(), channel.bot_api_dialog_id());
+        assert_eq!(user.kind(), PeerKind::User);
+        assert_eq!(chat.kind(), PeerKind::Chat);
+        assert_eq!(channel.kind(), PeerKind::Channel);
+
+        // A dialog set where a user and a chat share bare id 123. `iter_dialogs`
+        // order is not under our control; put the user first (the collision).
+        let dialogs = [user, chat];
+
+        // The command targets the CHAT `tg:chat:123`.
+        let (kind, bare) = parse_tg_address("tg:chat:123").unwrap();
+        let target = to_peer_id(kind, bare).unwrap();
+
+        // Current spike logic: match on bare_id — returns the FIRST bare-id hit,
+        // i.e. the user. Wrong conversation.
+        let bare_match = dialogs.iter().find(|p| p.bare_id() == bare).copied();
+        assert_eq!(bare_match.unwrap().kind(), PeerKind::User, "bare-id match is wrong-kind");
+
+        // Fixed logic: match on the full kind-qualified PeerId — returns the chat.
+        let peer_match = dialogs.iter().find(|p| **p == target).copied();
+        assert_eq!(peer_match.unwrap().kind(), PeerKind::Chat, "PeerId match resolves correct kind");
+        assert_ne!(bare_match, peer_match, "the two strategies disagree exactly when kinds collide");
+    }
+
+    /// Untrusted `op` addresses must not panic grammers' range-asserting
+    /// constructors; `to_peer_id` returns typed errors at the boundary instead.
+    #[test]
+    fn to_peer_id_rejects_out_of_range_and_bad_kind() {
+        assert!(to_peer_id("user", 0).is_err());
+        assert!(to_peer_id("user", 1 << 41).is_err());
+        assert!(to_peer_id("chat", -1).is_err());
+        assert!(to_peer_id("channel", 1_000_000_000_000).is_err()); // in the range hole
+        assert!(to_peer_id("group", 1).is_err());
+        // Valid boundaries still construct.
+        assert!(to_peer_id("user", 1).is_ok());
+        assert!(to_peer_id("channel", 997_852_516_352).is_ok());
     }
 
     #[test]

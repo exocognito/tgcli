@@ -10,15 +10,19 @@
 //! the outcome is in the line); non-zero only when the command itself is
 //! unparseable and no result exists.
 
+use crate::app::send::SendSplit;
 use crate::app::App;
 use crate::blobs::BlobStore;
 use crate::eventlog::{self, EventLog};
 use crate::Cli;
 use anyhow::{Context, Result};
 use clap::Args;
+use fs2::FileExt;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::fs::OpenOptions;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Args, Debug, Clone)]
 pub struct OpArgs {
@@ -89,7 +93,19 @@ pub async fn run(cli: &Cli, args: &OpArgs) -> Result<()> {
     let store_dir = cli.store_dir();
     let log = EventLog::open(&store_dir)?;
 
-    // Idempotent replay: re-emit the recorded result, do not re-execute.
+    // De-risk #3, item 2b: hold a per-key lock across the whole
+    // find→execute→append critical section. Without it, two processes with the
+    // same idempotency_key both pass the find (no result yet) and both fire the
+    // network send. The lock is cross-process (advisory flock on a per-key file)
+    // and released when `_key_lock` drops at the end of `run`.
+    let _key_lock = match &idempotency_key {
+        Some(key) => Some(KeyLock::acquire(&store_dir, key)?),
+        None => None,
+    };
+
+    // Idempotent replay: re-emit the recorded result, do not re-execute. Under
+    // the key lock this recheck closes the TOCTOU — a concurrent sender that got
+    // here first has already appended its result before releasing.
     if let Some(key) = &idempotency_key {
         if let Some(prior) = log.find_ok_result(key)? {
             println!("{}", serde_json::to_string(&prior)?);
@@ -240,14 +256,18 @@ async fn run_verb(
                 ));
             }
             let mut app = App::new(cli).await?;
-            let msg_id = if let Some(t) = topic {
-                app.send_text_to_topic(chat_id, t, &text, &parse_mode).await?
+            if let Some(t) = topic {
+                let msg_id = app.send_text_to_topic(chat_id, t, &text, &parse_mode).await?;
+                Ok(Outcome::ok(json!({"chat_id": chat_id, "msg_id": msg_id.to_string()})))
             } else if let Some(r) = reply_to {
-                app.send_text_reply(chat_id, &text, r, &parse_mode).await?
+                let msg_id = app.send_text_reply(chat_id, &text, r, &parse_mode).await?;
+                Ok(Outcome::ok(json!({"chat_id": chat_id, "msg_id": msg_id.to_string()})))
             } else {
-                app.send_text(chat_id, &text, &parse_mode).await?
-            };
-            Ok(Outcome::ok(json!({"chat_id": chat_id, "msg_id": msg_id.to_string()})))
+                // De-risk #3, item 2a: the split reports network success even if
+                // the local store write fails, so a retry does not double-send.
+                let split = app.send_text_split(chat_id, &text, &parse_mode).await?;
+                Ok(send_text_split_outcome(chat_id, split))
+            }
         }
         "send.media" => {
             let path = PathBuf::from(
@@ -335,5 +355,116 @@ async fn run_verb(
             Ok(Outcome::ok(json!({"chat_id": chat_id})))
         }
         _ => unreachable!("verb support checked by caller"),
+    }
+}
+
+/// Build the `result` outcome for a split send (de-risk #3, item 2a): `ok:true`
+/// rides on the network receipt; a persistence failure is surfaced as
+/// `native.store_error` WITHOUT flipping `ok`, so the recorded idempotency
+/// result later suppresses a double-send instead of inviting a retry.
+fn send_text_split_outcome(chat_id: i64, split: SendSplit) -> Outcome {
+    let mut native = json!({"chat_id": chat_id, "msg_id": split.msg_id.to_string()});
+    if let Err(e) = &split.persist {
+        native["store_error"] = json!(format!("{e:#}"));
+    }
+    Outcome::ok(native)
+}
+
+/// Cross-process advisory lock scoped to one idempotency key (de-risk #3, item
+/// 2b). Held across the find→execute→append critical section so two processes
+/// with the same key cannot both fire the network send. Released on drop when
+/// the underlying file descriptor closes.
+struct KeyLock {
+    _file: std::fs::File,
+}
+
+impl KeyLock {
+    fn acquire(store_dir: &str, key: &str) -> Result<Self> {
+        let dir = Path::new(store_dir).join("locks");
+        std::fs::create_dir_all(&dir)
+            .with_context(|| format!("Failed to create lock dir {}", dir.display()))?;
+        // Hash the arbitrary key into a bounded, path-safe filename.
+        let name = hex(&Sha256::digest(key.as_bytes()));
+        let path = dir.join(format!("{name}.lock"));
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)
+            .with_context(|| format!("Failed to open lock file {}", path.display()))?;
+        file.lock_exclusive()
+            .context("Failed to acquire idempotency-key lock")?;
+        Ok(Self { _file: file })
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// De-risk #3, item 2a: a persistence failure must not flip `ok` — it is
+    /// reported alongside a still-successful network receipt.
+    #[test]
+    fn split_outcome_reports_persist_failure_without_unsetting_ok() {
+        let good = send_text_split_outcome(42, SendSplit { msg_id: 7, persist: Ok(()) });
+        assert!(good.ok);
+        assert_eq!(good.native["msg_id"], "7");
+        assert!(good.native.get("store_error").is_none());
+
+        let degraded = send_text_split_outcome(
+            42,
+            SendSplit { msg_id: 7, persist: Err(anyhow::anyhow!("disk full")) },
+        );
+        assert!(degraded.ok, "network succeeded — ok stays true so retry won't double-send");
+        assert_eq!(degraded.native["msg_id"], "7");
+        assert!(degraded.native["store_error"].as_str().unwrap().contains("disk full"));
+    }
+
+    /// De-risk #3, item 2b: the per-key lock is mutually exclusive across
+    /// independent openers (i.e. across processes) and releases on drop. Two
+    /// separate `flock`s on the same key file cannot be held at once; a
+    /// different key never contends.
+    #[test]
+    fn key_lock_is_mutually_exclusive_across_openers() {
+        let dir = std::env::temp_dir().join(format!(
+            "tgcli-keylock-test-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let store = dir.to_string_lossy().to_string();
+
+        let held = KeyLock::acquire(&store, "key-A").unwrap();
+
+        // A second opener of the SAME key must fail a non-blocking acquire —
+        // this is exactly what a second process would hit.
+        let path = Path::new(&store)
+            .join("locks")
+            .join(format!("{}.lock", hex(&Sha256::digest(b"key-A"))));
+        let contender = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        assert!(
+            contender.try_lock_exclusive().is_err(),
+            "same key must be mutually exclusive across openers"
+        );
+
+        // A DIFFERENT key never contends.
+        let _other = KeyLock::acquire(&store, "key-B").unwrap();
+
+        // Release the first lock; the contender can now take it.
+        drop(held);
+        assert!(
+            contender.try_lock_exclusive().is_ok(),
+            "lock must be available once the holder drops"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

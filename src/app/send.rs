@@ -65,27 +65,64 @@ fn decode_file_id(file_id: &str) -> Result<(i64, i64, Vec<u8>)> {
     Ok((doc_id, access_hash, file_reference))
 }
 
+/// Outcome of a send split into its two independent halves: the network receipt
+/// (a delivered message id) and the local-persistence result. A failure in
+/// `persist` means the message WAS delivered to Telegram but the local store did
+/// not record it — the caller must still report success so a retry does not
+/// double-send (ADR 0002: split network-receipt from local-persistence).
+pub struct SendSplit {
+    pub msg_id: i64,
+    pub persist: Result<()>,
+}
+
 impl App {
     /// Send a text message to a chat by ID, returns the message ID.
     pub async fn send_text(&mut self, chat_id: i64, text: &str, parse_mode: &str) -> Result<i64> {
+        let split = self.send_text_split(chat_id, text, parse_mode).await?;
+        split.persist?;
+        Ok(split.msg_id)
+    }
+
+    /// De-risk #3, item 2a. Send text, then persist as a *separate* step whose
+    /// failure does not discard the network receipt. Grammers imposes no coupling
+    /// here: `send_message` returns the delivered `Message` (with its id) purely
+    /// from the network response, and the SQLite writes are wholly subsequent —
+    /// the spike only collapsed the two by `?`-propagating the store error.
+    pub async fn send_text_split(
+        &mut self,
+        chat_id: i64,
+        text: &str,
+        parse_mode: &str,
+    ) -> Result<SendSplit> {
         let peer_ref = self.resolve_peer_ref(chat_id).await?;
         let input_msg = match parse_mode {
             "markdown" => InputMessage::new().markdown(text),
             "html" => InputMessage::new().html(text),
             _ => InputMessage::new().text(text),
         };
+        // Network side: an error here means nothing was delivered — propagate it.
         let msg = self
             .tg
             .client
             .send_message(peer_ref, input_msg)
             .await
             .context_send(chat_id)?;
+        let msg_id = msg.id() as i64;
 
+        // Persistence side: separable, and its failure must NOT unsend.
+        let persist = self.persist_outgoing_text(chat_id, msg_id, text).await;
+        Ok(SendSplit { msg_id, persist })
+    }
+
+    /// Record a just-sent outgoing text message and bump the chat's last-message
+    /// time. Separated from the network send so a store failure is reportable
+    /// on its own (see [`App::send_text_split`]).
+    async fn persist_outgoing_text(&self, chat_id: i64, msg_id: i64, text: &str) -> Result<()> {
         let now = Utc::now();
         self.get_store()
             .await?
             .upsert_message(UpsertMessageParams {
-                id: msg.id() as i64,
+                id: msg_id,
                 chat_id,
                 sender_id: 0,
                 ts: now,
@@ -105,7 +142,7 @@ impl App {
             .upsert_chat(chat_id, "", "", None, Some(now), false, None, false)
             .await?;
 
-        Ok(msg.id() as i64)
+        Ok(())
     }
 
     /// Send a scheduled text message to a chat by ID, returns the message ID.
