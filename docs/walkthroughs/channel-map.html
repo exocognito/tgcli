@@ -53,7 +53,11 @@
 
   /* ---------- diagram ---------- */
   .diagram-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:14px;
-    background:var(--card);padding:26px 0 30px}
+    background:var(--card);padding:26px 0 30px;
+    /* break out of the 1120px column when the viewport can fit more */
+    --dw:min(1660px,100vw - 48px);
+    width:var(--dw);
+    margin-left:calc((100% - var(--dw)) / 2)}
   .diagram{min-width:1640px;padding:0 22px}
   .drow{display:grid;grid-template-columns:104px repeat(10,1fr);gap:10px;align-items:stretch}
   .dlabel{position:sticky;left:0;z-index:3;background:var(--card);
