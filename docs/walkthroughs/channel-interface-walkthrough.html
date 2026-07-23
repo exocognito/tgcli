@@ -123,6 +123,13 @@
   .chip { display:inline-block; font: 600 11.5px/1 var(--mono); padding: 4px 8px; border-radius: 6px; color:#fff; }
   .chip.tg { background: var(--tg); } .chip.wa { background: var(--wa); } .chip.mail { background: var(--mail); }
   footer { margin-top: 80px; font-size: 13.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 18px; }
+  .further { display: block; margin-top: 56px; border: 1px solid var(--line); border-radius: 12px;
+    background: var(--panel); padding: 20px 24px; }
+  .further-k { display: block; font-size: 11px; font-weight: 700; letter-spacing: .09em;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+  .further a { color: var(--iface); font-size: 16px; text-decoration: none; }
+  .further a:hover { text-decoration: underline; }
+  .further-d { display: block; color: var(--muted); font-size: 13.5px; margin-top: 5px; }
 </style>
 </head>
 <body>
@@ -680,6 +687,14 @@
     records the decision points rather than assuming them.</figcaption>
   </figure>
 </section>
+
+<aside class="further">
+  <span class="further-k">Additional reading</span>
+  <a href="https://files.samcollins.blog/channel-map.html"><b>The channel map</b> — the product architecture in one picture</a>
+  <span class="further-d">Where this design goes: harness → log → adapters → wire → far end, across ten channels
+  (WhatsApp and Telegram through Slack, iMessage, Gmail, X, Reddit, R2, Plaid), with the typed
+  envelope shown two ways — annotated field by field, and as realistic example log lines.</span>
+</aside>
 
 <footer>
   Source of truth: <code>docs/adrs/0001-channel-adapter-interface.md</code> on branch
