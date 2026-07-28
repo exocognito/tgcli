@@ -36,7 +36,9 @@ Do not use an unpinned nightly artifact for an account session.
 
 Create an application at [my.telegram.org/apps](https://my.telegram.org/apps). This fork does not embed or share application credentials.
 
-`TELEGRAM_API_ID` is required for every network command. `TELEGRAM_API_HASH` is required only while authenticating. Enter the hash without placing it in shell history:
+Set both variables for `tgcli auth`. Telegram needs the api id on every connection, so `auth` saves it in the store (mode `0600`) and later commands read it from there — no environment needed. Setting `TELEGRAM_API_ID` still overrides the saved value. The api hash is never saved: it is the secret half, and only authentication uses it.
+
+Enter the hash without placing it in shell history:
 
 ```bash
 # Run in bash (macOS users can start `bash` first).
@@ -46,6 +48,7 @@ export TELEGRAM_API_ID TELEGRAM_API_HASH
 
 tgcli auth
 unset TELEGRAM_API_HASH
+unset TELEGRAM_API_ID   # saved in the store by `auth`
 ```
 
 Both values are validated before use and are never included in tgcli error messages.
@@ -162,6 +165,7 @@ src/
 
 - Session: `~/.tgcli/session.db` (grammers SqliteSession)
 - Data: `~/.tgcli/tgcli.db` (chats, contacts, messages + FTS5)
+- API id: `~/.tgcli/api_id` (written by `auth`; the api hash is never stored)
 
 The store directory is forced to mode `0700`; session/data files are forced to `0600`; symbolic-link store/session paths are rejected. The databases are not application-encrypted, so use an encrypted VM disk and treat the entire store as an account credential and private message archive.
 

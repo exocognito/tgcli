@@ -29,7 +29,8 @@ pub async fn run(cli: &Cli, args: &AuthArgs) -> Result<()> {
 }
 
 async fn interactive_auth(cli: &Cli) -> Result<()> {
-    tg::api_id_from_env()?;
+    let store_dir = cli.store_dir();
+    let api_id = tg::api_id(std::path::Path::new(&store_dir))?;
     let api_hash = tg::api_hash_from_env()?;
     let app = App::new_unauthed(cli).await?;
     let client = &app.tg.client;
@@ -102,6 +103,10 @@ async fn interactive_auth(cli: &Cli) -> Result<()> {
             anyhow::bail!("Sign in failed: {}", e);
         }
     }
+
+    // Sign-in succeeded, so record the api id next to the session. Later commands
+    // then run without exporting anything; only the hash stays environment-only.
+    tg::cache_api_id(std::path::Path::new(&store_dir), api_id)?;
 
     Ok(())
 }

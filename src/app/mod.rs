@@ -33,7 +33,7 @@ impl App {
         let session_path = format!("{}/session.db", store_dir);
         // SqliteSession::open creates the file if it doesn't exist
 
-        let api_id = tg::api_id_from_env()?;
+        let api_id = tg::api_id(std::path::Path::new(&store_dir))?;
         let (tg, updates_rx) = TgClient::connect_with_updates(&session_path, api_id)
             .context("Failed to connect to Telegram")?;
 
@@ -61,7 +61,7 @@ impl App {
 
         let session_path = format!("{}/session.db", store_dir);
 
-        let api_id = tg::api_id_from_env()?;
+        let api_id = tg::api_id(std::path::Path::new(&store_dir))?;
         let (tg, updates_rx) = TgClient::connect_with_updates(&session_path, api_id)
             .context("Failed to connect to Telegram")?;
         Ok(App {

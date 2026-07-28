@@ -12,7 +12,7 @@ Review date: 2026-07-21. Scope: Rust source, local storage, authentication, medi
 
 | ID | Severity | Finding | Status |
 |---|---|---|---|
-| TG-01 | Medium | v0.3.7 embedded a shared API ID/hash, coupling every user to one Telegram application and violating the own-application deployment requirement. | Fixed: require validated `TELEGRAM_API_ID`; require `TELEGRAM_API_HASH` only during authentication. |
+| TG-01 | Medium | v0.3.7 embedded a shared API ID/hash, coupling every user to one Telegram application and violating the own-application deployment requirement. | Fixed: require validated `TELEGRAM_API_ID`; require `TELEGRAM_API_HASH` only during authentication. `auth` saves the id in the store at `0600` so routine commands need no environment; the hash is never written to disk. |
 | TG-02 | High | The store/session/message databases inherited the process umask and could be group/world-readable on a multi-user host. | Fixed: store `0700`, private files `0600`, final-path symlinks rejected. |
 | TG-03 | High | A Telegram document's remote filename was joined into a local destination without removing path components; downloads also overwrote existing files and followed destination symlinks. A sender-controlled filename plus a predictable/symlinked destination could overwrite writable files. | Fixed: sanitize to a bounded basename/extension and create downloads exclusively, refusing collisions and symlinks. |
 | TG-04 | Medium | Human-readable output can contain terminal control/bidirectional characters from Telegram content. | Mitigated for the POC: agents must use structured JSON/JSONL and treat fields as data. Broad human-output sanitization remains open. |

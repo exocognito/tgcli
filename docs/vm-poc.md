@@ -34,7 +34,7 @@ read -rsp "Telegram API hash: " TELEGRAM_API_HASH; echo
 export TELEGRAM_API_ID TELEGRAM_API_HASH
 
 ./target/release/tgcli --store ~/.tgcli-poc auth
-unset TELEGRAM_API_HASH
+unset TELEGRAM_API_HASH TELEGRAM_API_ID
 ```
 
 The phone code and optional 2FA password remain interactive. Do not pass either as a command argument or message them to the agent.

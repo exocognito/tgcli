@@ -9,13 +9,13 @@ Grammers/MTProto Telegram client. No TDLib runtime. Cross-platform.
 
 ## Quick Start
 
-`TELEGRAM_API_ID` is required for network commands. `TELEGRAM_API_HASH` is required only during first authentication. Retrieve both from a secret manager; never hardcode or print them.
+Both `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` are required for first authentication only. `auth` then saves the api id in the store (`0600`), so later commands need no environment; `TELEGRAM_API_ID` still overrides it. The api hash is never saved. Retrieve both from a secret manager; never hardcode or print them.
 
 ```bash
 export TELEGRAM_API_ID="$(secret-command api-id)"
 export TELEGRAM_API_HASH="$(secret-command api-hash)"
 tgcli auth
-unset TELEGRAM_API_HASH
+unset TELEGRAM_API_HASH TELEGRAM_API_ID
 
 tgcli sync --output json
 tgcli chats list --output json
@@ -186,6 +186,7 @@ Data stored in `--store` directory (default `~/.tgcli/`):
 ~/.tgcli/session.db    # Telegram session & authentication
 ~/.tgcli/tgcli.db      # Messages, chats, contacts (FTS5-indexed)
 ~/.tgcli/media/        # Downloaded media files
+~/.tgcli/api_id        # API id saved at auth (hash is never stored)
 ```
 
 ## Security rules
